@@ -42,7 +42,7 @@ Update the closest owning AGENTS.md when a change affects:
 - AGENTS.md creation, deletion, move, rename, or index contents
 
 Update parent docs when parent-level structure, ownership, workflow, or child index changes. Update
-child docs when parent changes alter local rules. Remove stale or contradictory text immediately.
+child docs when parent changes alter local rules. Correct stale or contradictory text immediately, and move its history to `NOTES.md` rather than deleting it.
 Small edits that do not change behavior or contracts may leave docs unchanged, but the DOX pass
 still must happen.
 
@@ -78,7 +78,7 @@ Child DOX Index
 - Put broad rules in parent docs and concrete details in child docs
 - Prefer direct bullets with explicit names
 - Do not duplicate rules across many files unless each scope needs a local version
-- Delete stale notes instead of explaining history
+- Keep AGENTS.md current: correct a stale note and move its history to `NOTES.md` instead of explaining it here
 - Trim obvious statements, repeated rules, misplaced detail, and warnings for risks that no longer
   exist
 
@@ -87,7 +87,7 @@ Child DOX Index
 1. Re-check changed paths against the DOX chain
 2. Update nearest owning docs and any affected parents or children
 3. Refresh every affected Child DOX Index
-4. Remove stale or contradictory text
+4. Correct stale or contradictory text; move history to `NOTES.md`, never delete it
 5. Run existing verification when relevant
 6. Report any docs intentionally left unchanged and why
 
@@ -112,11 +112,12 @@ technique or paper it comes from.
 # Ownership
 
 Root owns `Cargo.toml`, `Cargo.lock`, `LICENSE`, `NOTICE.md`, `TRADEMARKS.md`, `README.md`,
-`CONTRIBUTING.md`, `.cargo/`, `.github/`, `bundler.toml`, `test-bundles.txt` and `xtask/`.
+`CONTRIBUTING.md`, `.cargo/`, `.github/`, `bundler.toml` and `xtask/`; a `test-bundles.txt` would
+join them if a test here loaded another product's bundle (none does since the split, 2026-10-06).
 Each folder with an `AGENTS.md` owns its contents; the index is below.
 
 **Dependencies are pinned exactly and `Cargo.lock` is committed.** The kit comes from mxm-kit at
-`v0.3.0`, another product's crates from its repository at a tag, and nice-plug and
+`v0.4.0` (the tag in `Cargo.toml`), another product's crates from its repository at a tag, and nice-plug and
 egui-baseview from their MXM forks (`[patch.crates-io]`).
 
 **Two tiers of tests.** `cargo test` builds the plugin and its DSP only — the loop for a
@@ -126,7 +127,8 @@ is a separate package so the fast tier never builds the player.
 ## Windows, Linux and macOS — all three, always
 
 **An absolute requirement.** Everything here runs on all three; a change that works on one and
-breaks another is a broken change. CI builds and tests on all three.
+breaks another is a broken change. CI builds and tests on all three, on release tags (see
+*Verification*).
 
 - **Anything platform-specific is `cfg`-gated with every arm implemented**, never one arm and a
   silent nothing elsewhere.
@@ -168,7 +170,9 @@ cargo xtask bundle mxm-creative-sampler --release
 cargo test -p mxm-creative-sampler-host-tests            # the slow tier: through MXM Player
 ```
 
-CI runs the same on Windows, macOS and Linux.
+CI runs the same on Windows, macOS and Linux, but only on a `v*` release tag or when started by
+hand (the owner, 2026-10-06). Before a push, run the first three on Windows and again on Linux (in
+WSL); macOS is checked by CI.
 
 # Child DOX Index
 

@@ -24,18 +24,31 @@ pub mod wav_loop;
 
 use asset::AssetBank;
 use mxm_creative_sampler_dsp::{Activity, Character, Engine, Note, Params as DspParams};
+use nice_plug::midi::{Channel, Key, VoiceID};
 use nice_plug::prelude::*;
 use params::MxmCreativeSamplerParams;
 use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+/// A note's identity in the shape the voice logic was written for. nice-plug 0.4 types it
+/// (`VoiceID`, `Channel`, `Key`, each with a wildcard); 0.3 handed over a host's wildcard (-1) as
+/// 255 and a missing voice id as `None`. Converting here keeps every note decision, and every
+/// recorded render, exactly what it was before the upgrade.
+fn legacy_note(voice_id: VoiceID, channel: Channel, key: Key) -> (Option<i32>, u8, u8) {
+    (
+        voice_id.id(),
+        channel.number().unwrap_or(u8::MAX),
+        key.number().unwrap_or(u8::MAX),
+    )
+}
+
 const MAX_BLOCK_SIZE: usize = 64;
 const NUM_CHANNELS: usize = 16;
 
 /// The developer channel's control changes, answered only when [`DEV_CC_ENV`] was set as the instance
-/// was made (`plugins/AGENTS.md`, *A developer channel in every editor*). CC 119 is a view address,
-/// CC 117 the preset browser, CC 116 a theme applied and never saved.
+/// was made (mxm-kit's `docs/plugin-conventions.md`, *A developer channel in every editor*). CC 119
+/// is a view address, CC 117 the preset browser, CC 116 a theme applied and never saved.
 const DEV_VIEW_CC: u8 = 119;
 /// Answered with nothing: this editor has no expander to open.
 const DEV_DISCLOSURE_CC: u8 = 118;
@@ -292,10 +305,11 @@ impl MxmCreativeSampler {
             NoteEvent::NoteOn {
                 voice_id,
                 channel,
-                note,
+                key,
                 velocity,
                 ..
             } if velocity.is_finite() && velocity > 0.0 => {
+                let (voice_id, channel, note) = legacy_note(voice_id, channel, key);
                 let params = self.next_params();
                 self.engine.note_on(
                     Note {
@@ -312,36 +326,42 @@ impl MxmCreativeSampler {
             NoteEvent::NoteOn {
                 voice_id,
                 channel,
-                note,
+                key,
                 velocity,
                 ..
             } if velocity.is_finite() => {
+                let (voice_id, channel, note) = legacy_note(voice_id, channel, key);
                 self.engine
                     .note_off(voice_id.map(|id| id as u32), channel, note);
             }
             NoteEvent::NoteOff {
                 voice_id,
                 channel,
-                note,
+                key,
                 ..
-            } => self
-                .engine
-                .note_off(voice_id.map(|id| id as u32), channel, note),
+            } => {
+                let (voice_id, channel, note) = legacy_note(voice_id, channel, key);
+                self.engine
+                    .note_off(voice_id.map(|id| id as u32), channel, note)
+            }
             NoteEvent::Choke {
                 voice_id,
                 channel,
-                note,
+                key,
                 ..
-            } => self
-                .engine
-                .choke(voice_id.map(|id| id as u32), channel, note),
+            } => {
+                let (voice_id, channel, note) = legacy_note(voice_id, channel, key);
+                self.engine
+                    .choke(voice_id.map(|id| id as u32), channel, note)
+            }
             NoteEvent::PolyTuning {
                 voice_id,
                 channel,
-                note,
+                key,
                 tuning,
                 ..
             } if tuning.is_finite() => {
+                let (voice_id, channel, note) = legacy_note(voice_id, channel, key);
                 let bend = self.applied_bends[channel as usize % NUM_CHANNELS];
                 self.engine.set_note_tuning(
                     voice_id.and_then(|id| u32::try_from(id).ok()),
@@ -369,10 +389,11 @@ impl MxmCreativeSampler {
             NoteEvent::PolyPressure {
                 voice_id,
                 channel,
-                note,
+                key,
                 pressure,
                 ..
             } if pressure.is_finite() => {
+                let (voice_id, channel, note) = legacy_note(voice_id, channel, key);
                 self.engine.set_pressure(
                     voice_id.and_then(|id| u32::try_from(id).ok()),
                     channel,
@@ -383,10 +404,11 @@ impl MxmCreativeSampler {
             NoteEvent::PolyVolume {
                 voice_id,
                 channel,
-                note,
+                key,
                 gain,
                 ..
             } if gain.is_finite() => {
+                let (voice_id, channel, note) = legacy_note(voice_id, channel, key);
                 self.engine.set_expression_gain(
                     voice_id.and_then(|id| u32::try_from(id).ok()),
                     channel,
@@ -397,10 +419,11 @@ impl MxmCreativeSampler {
             NoteEvent::PolyPan {
                 voice_id,
                 channel,
-                note,
+                key,
                 pan,
                 ..
             } if pan.is_finite() => {
+                let (voice_id, channel, note) = legacy_note(voice_id, channel, key);
                 self.engine.set_expression_pan(
                     voice_id.and_then(|id| u32::try_from(id).ok()),
                     channel,
@@ -596,10 +619,11 @@ impl Plugin for MxmCreativeSampler {
         // **Presences once per callback, and that is already sample-accurate.**
         //
         // `SAMPLE_ACCURATE_AUTOMATION` is `true` below, and the wrapper honours it by consuming the
-        // parameter events itself and **splitting the outer buffer at each one** before calling this
-        // (`vendor/nice-plug/src/wrapper/clap/wrapper.rs`, `handle_in_events_until`). So every call
-        // begins on a parameter boundary with the new values already applied, and a presence written
-        // at a nonzero offset starts its own callback rather than waiting for the next one.
+        // parameter events itself and **splitting the outer buffer at each one** before calling
+        // this (the nice-plug fork's `src/wrapper/clap/wrapper.rs`, `handle_in_events_until`). So
+        // every call begins on a parameter boundary with the new values already applied, and a
+        // presence written at a nonzero offset starts its own callback rather than waiting for the
+        // next one.
         //
         // **The event loop below is note events**, which is why reading topology against *it* was
         // the wrong mechanism: it was extra work keyed off the wrong thing. The engine still rebuilds
@@ -733,6 +757,8 @@ mod routing_timing_tests {
     struct ApplyingHost;
 
     impl nice_plug::context::gui::GuiContextInner for ApplyingHost {
+        // A test double has no host to ask for a restart (nice-plug 0.4).
+        fn request_restart(&self) {}
         fn plugin_api(&self) -> PluginApi {
             PluginApi::Clap
         }
@@ -916,9 +942,9 @@ mod performance_tests {
     fn note_on(key: u8) -> NoteEvent<()> {
         NoteEvent::NoteOn {
             timing: 0,
-            voice_id: None,
-            channel: 0,
-            note: key,
+            voice_id: VoiceID::Wildcard,
+            channel: Channel::Number(0),
+            key: Key::Number(key),
             velocity: 1.0,
         }
     }
@@ -968,10 +994,10 @@ mod performance_tests {
     }
 
     /// **A Bend range edited under a held bend ramps the pitch; it never steps it, and where the
-    /// blocks fall changes nothing** (audit D11; `docs/code-review-notes.md` §2, *smooth the mutable
-    /// scale*). Voices carry the bend as an accumulated tuning, so the range reaches them as deltas;
-    /// read once per callback, a range edit arrived as one ten-semitone delta on the callback's
-    /// first sample.
+    /// blocks fall changes nothing** (audit D11; mxm-kit's `docs/code-review-notes.md` §2, *smooth
+    /// the mutable scale*). Voices carry the bend as an accumulated tuning, so the range reaches
+    /// them as deltas; read once per callback, a range edit arrived as one ten-semitone delta on
+    /// the callback's first sample.
     ///
     /// The pitch is read off the voice after every sample, and the render is repeated in blocks of
     /// irregular sizes, which must agree to the bit — a smoother advanced per block, or a delta
@@ -1095,11 +1121,11 @@ mod performance_tests {
     }
 
     /// **A CC panic ends the notes and leaves the controllers where the player left them** (audit
-    /// D12; `docs/code-review-notes.md` §2). The bender, the wheel and channel pressure are
-    /// positions a controller sends only when they move, and CC 120 or 123 moves none of them.
-    /// The engine's panic returned all three sources to neutral while the plugin kept the bend
-    /// it tunes new notes by, so a note after the panic was pitched by the bend while every route
-    /// from Bend read zero, and the wheel and pressure were lost until they next moved.
+    /// D12; mxm-kit's `docs/code-review-notes.md` §2). The bender, the wheel and channel pressure
+    /// are positions a controller sends only when they move, and CC 120 or 123 moves none of them.
+    /// The engine's panic returned all three sources to neutral while the plugin kept the bend it
+    /// tunes new notes by, so a note after the panic was pitched by the bend while every route from
+    /// Bend read zero, and the wheel and pressure were lost until they next moved.
     ///
     /// The oracle is a twin that panicked first and received the same controller positions after:
     /// the two must render the same note to the bit, for both control changes. A third instance
