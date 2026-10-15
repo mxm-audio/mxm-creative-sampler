@@ -1,9 +1,9 @@
 //! Binding one parameter to one `mxm-ui` control: **the collection's one binding**,
-//! `mxm_preset::binding` (`plans/plan-editor-standard.md` R1c). Every editor carried its own copy
+//! `mxm_params::binding` (`plans/plan-editor-standard.md` R1c). Every editor carried its own copy
 //! of it until 2026-09-24; this module re-exports the one, so `super::binding::…` paths keep
 //! meaning what they did.
 
-pub use mxm_preset::binding::*;
+pub use mxm_params::binding::*;
 
 /// A parameter name with the context its card already supplies removed.
 ///
@@ -76,6 +76,7 @@ mod tests {
                 up: true,
                 coarse: false,
                 finer: false,
+                snap: false,
             },
         );
         let coarse = bound.next_value(
@@ -84,6 +85,7 @@ mod tests {
                 up: false,
                 coarse: true,
                 finer: false,
+                snap: false,
             },
         );
         assert!((fine - 61.0 * note).abs() < 1e-9, "a note up: {fine}");

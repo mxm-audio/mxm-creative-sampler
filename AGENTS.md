@@ -42,7 +42,7 @@ Update the closest owning AGENTS.md when a change affects:
 - AGENTS.md creation, deletion, move, rename, or index contents
 
 Update parent docs when parent-level structure, ownership, workflow, or child index changes. Update
-child docs when parent changes alter local rules. Correct stale or contradictory text immediately, and move its history to `NOTES.md` rather than deleting it.
+child docs when parent changes alter local rules. Correct stale or contradictory text immediately, and move its history to `NOTES.md` rather than deleting it; a discarded idea or replaced design is deleted outright, not archived: git keeps it (the owner, 2026-10-08).
 Small edits that do not change behavior or contracts may leave docs unchanged, but the DOX pass
 still must happen.
 
@@ -78,7 +78,8 @@ Child DOX Index
 - Put broad rules in parent docs and concrete details in child docs
 - Prefer direct bullets with explicit names
 - Do not duplicate rules across many files unless each scope needs a local version
-- Keep AGENTS.md current: correct a stale note and move its history to `NOTES.md` instead of explaining it here
+- Keep AGENTS.md current: correct a stale note and move its history to `NOTES.md` instead of explaining it here;
+  a discarded idea is deleted, never kept as history
 - Trim obvious statements, repeated rules, misplaced detail, and warnings for risks that no longer
   exist
 
@@ -87,7 +88,8 @@ Child DOX Index
 1. Re-check changed paths against the DOX chain
 2. Update nearest owning docs and any affected parents or children
 3. Refresh every affected Child DOX Index
-4. Correct stale or contradictory text; move history to `NOTES.md`, never delete it
+4. Correct stale or contradictory text; move the reasoning still in force to `NOTES.md`, and delete a
+   discarded idea outright
 5. Run existing verification when relevant
 6. Report any docs intentionally left unchanged and why
 
@@ -116,8 +118,8 @@ Root owns `Cargo.toml`, `Cargo.lock`, `LICENSE`, `NOTICE.md`, `TRADEMARKS.md`, `
 join them if a test here loaded another product's bundle (none does since the split, 2026-10-06).
 Each folder with an `AGENTS.md` owns its contents; the index is below.
 
-**Dependencies are pinned exactly and `Cargo.lock` is committed.** The kit comes from mxm-kit at
-`v0.4.0` (the tag in `Cargo.toml`), another product's crates from its repository at a tag, and nice-plug and
+**Dependencies follow each repository's `main`, and `Cargo.lock` pins the exact commit.** The kit comes from mxm-kit's
+`main`, another product's crates from its repository's `main`, and nice-plug and
 egui-baseview from their MXM forks (`[patch.crates-io]`).
 
 **Two tiers of tests.** `cargo test` builds the plugin and its DSP only — the loop for a
@@ -127,7 +129,7 @@ is a separate package so the fast tier never builds the player.
 ## Windows, Linux and macOS — all three, always
 
 **An absolute requirement.** Everything here runs on all three; a change that works on one and
-breaks another is a broken change. CI builds and tests on all three, on release tags (see
+breaks another is a broken change. CI builds and tests on all three when started by hand (see
 *Verification*).
 
 - **Anything platform-specific is `cfg`-gated with every arm implemented**, never one arm and a
@@ -140,7 +142,7 @@ breaks another is a broken change. CI builds and tests on all three, on release 
 
 | Crate | MSRV | Why |
 |---|---|---|
-| `crates/mxm-creative-sampler-dsp` | **1.88** | Immutable samples, eight voices and the bounded Repitch, Stretch and Grain readers. **One runtime dependency**, `mxm-modulation`, which is dependency-free and below this floor — the modulation conversion added it, and `cargo tree` on this crate is what keeps the GUI floor out. **1.88 rather than 1.87** because `lib.rs` uses a `let` chain, which stabilised there |
+| `crates/mxm-creative-sampler-dsp` | **1.88** | Immutable samples, eight voices and the bounded Repitch, Stretch and Grain readers. **Three runtime dependencies**, `mxm-modulation`, `mxm-rng` and `mxm-dsp`, all dependency-free and below this floor — the modulation conversion, the shared generators and the shared guards added them, and `cargo tree` on this crate is what keeps the GUI floor out. **1.88 rather than 1.87** because `lib.rs` uses a `let` chain, which stabilised there |
 | `plugins/mxm-creative-sampler` | **1.95** | Its native-drop editor pulls in egui; depends on `mxm-creative-sampler-dsp`, which stays lower |
 
 ## Licensing
@@ -170,9 +172,8 @@ cargo xtask bundle mxm-creative-sampler --release
 cargo test -p mxm-creative-sampler-host-tests            # the slow tier: through MXM Player
 ```
 
-CI runs the same on Windows, macOS and Linux, but only on a `v*` release tag or when started by
-hand (the owner, 2026-10-06). Before a push, run the first three on Windows and again on Linux (in
-WSL); macOS is checked by CI.
+CI runs the same on Windows, macOS and Linux, only when started by hand (the owner, 2026-10-06). Before a push, run the first three on Windows; Linux and macOS
+are checked later, together.
 
 # Child DOX Index
 

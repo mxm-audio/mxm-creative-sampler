@@ -12,11 +12,14 @@ repository.workspace = true
 crate-type = ["cdylib", "lib"]
 
 [dependencies]
+mxm-dsp.workspace = true
+mxm-editor.workspace = true
 nice-plug.workspace = true
-nice-plug-egui.workspace = true
 mxm-ui.workspace = true
 mxm-modulation-params = { workspace = true }
 mxm-preset.workspace = true
+mxm-params.workspace = true
+mxm-telemetry.workspace = true
 mxm-tempo.workspace = true
 egui.workspace = true
 mxm-creative-sampler-dsp.workspace = true
@@ -29,6 +32,8 @@ serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.145"
 
 [dev-dependencies]
+# The loop-chunk tests' seeded streams.
+mxm-rng.workspace = true
 # The collection's shared headless checks (`crates/mxm-plugin-test`).
 mxm-plugin-test.workspace = true
 # The tests write the WAVs they import through the collection's encoder. Test-only.

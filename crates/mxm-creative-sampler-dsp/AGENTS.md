@@ -13,9 +13,11 @@ evidence: `research:interfaces/creative-sampler-workflows.md`.
 This is an original design, not a machine copy. Every constant is chosen for this implementation
 and remains provisional until the playable listening gate.
 
-**One dependency, deliberately**: [`mxm-modulation`](https://github.com/mxm-audio/mxm-kit/blob/main/crates/mxm-modulation/AGENTS.md), the routing
-half only — zero-dependency itself and MSRV **1.87**, so this crate does not inherit the 1.95
-GUI floor that `mxm-modulation-params` carries. `cargo tree -p mxm-creative-sampler-dsp` is the
+**Three dependencies, deliberately**: [`mxm-modulation`](https://github.com/mxm-audio/mxm-kit/blob/main/crates/mxm-modulation/AGENTS.md), the routing
+half only, [`mxm-rng`](https://github.com/mxm-audio/mxm-kit/blob/main/crates/mxm-rng/AGENTS.md), the generators, and
+[`mxm-dsp`](https://github.com/mxm-audio/mxm-kit/blob/main/crates/mxm-dsp/AGENTS.md), the finite guard — each zero-dependency
+and MSRV **1.87**, so this crate does not inherit the 1.95 GUI floor that `mxm-modulation-params`
+carries. `cargo tree -p mxm-creative-sampler-dsp` is the
 check, and it is the only thing that catches that floor leaking in.
 
 The reasoning, history and measurements behind every rule here are in [NOTES.md](NOTES.md); read
@@ -185,8 +187,8 @@ cargo run -p mxm-creative-sampler-dsp --example measure_readers --release
 ```
 
 Linux and macOS cannot be verified on the Windows development machine. *Since the split
-(2026-10-06):* Linux is checked in WSL before a push, and CI builds and tests Windows, macOS and
-Linux on `v*` release tags or when started by hand (root `AGENTS.md`, *Verification*).
+(2026-10-06):* Linux and macOS are checked later, together, and CI builds and tests Windows, macOS and
+Linux when started by hand (root `AGENTS.md`, *Verification*).
 
 # Child DOX Index
 

@@ -10,7 +10,6 @@ use mxm_ui::space::SPACE_5;
 use mxm_ui::theme::Tokens;
 use nice_plug::context::gui::GuiContext;
 use nice_plug::prelude::*;
-use nice_plug_egui::{EguiEditorState, NiceEguiApp, create_egui_editor};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -21,30 +20,17 @@ const REFERENCE: (u32, u32) = (1780, 1077);
 pub(crate) const MINIMUM: (u32, u32) = (520, 420);
 const WAVEFORM_POINTS: usize = 640;
 
-pub type MxmCreativeSamplerEditor = nice_plug_egui::EguiEditor<MxmCreativeSamplerApp>;
+pub type MxmCreativeSamplerEditor = mxm_editor::Editor<MxmCreativeSamplerApp>;
 
 pub fn create(
     params: Arc<MxmCreativeSamplerParams>,
     telemetry: Arc<Telemetry>,
     executor: AsyncExecutor<MxmCreativeSampler>,
 ) -> Option<MxmCreativeSamplerEditor> {
-    let state = EguiEditorState::from_size(
-        nice_plug::editor::dpi::LogicalSize::new(REFERENCE.0, REFERENCE.1),
-        1.0,
-    );
-    create_egui_editor(
-        state,
-        nice_plug_egui::RepaintNotifier::new(),
-        nice_plug_egui::EguiNiceSettings {
-            title: crate::NAME.to_owned(),
-            resize_hint: ResizeHint {
-                size_constraints: nice_plug::editor::SizeConstraints::min_logical_size(
-                    nice_plug::editor::dpi::LogicalSize::new(MINIMUM.0 as f32, MINIMUM.1 as f32),
-                ),
-                ..ResizeHint::RESIZABLE
-            },
-            ..Default::default()
-        },
+    mxm_editor::create(
+        crate::NAME,
+        REFERENCE,
+        MINIMUM,
         MxmCreativeSamplerApp::new(params, telemetry, executor),
     )
 }
@@ -53,7 +39,6 @@ pub struct MxmCreativeSamplerApp {
     params: Arc<MxmCreativeSamplerParams>,
     telemetry: Arc<Telemetry>,
     executor: AsyncExecutor<MxmCreativeSampler>,
-    gui_context: Option<GuiContext>,
     selected_layer: usize,
     waveform: Vec<[f32; 2]>,
     waveform_revision: u64,
@@ -79,7 +64,6 @@ impl MxmCreativeSamplerApp {
             params,
             telemetry,
             executor,
-            gui_context: None,
             selected_layer: 0,
             waveform: Vec::with_capacity(WAVEFORM_POINTS),
             waveform_revision: u64::MAX,
@@ -133,26 +117,13 @@ impl MxmCreativeSamplerApp {
     }
 }
 
-impl NiceEguiApp for MxmCreativeSamplerApp {
-    fn build(
-        &mut self,
-        context: egui::Context,
-        gui_context: GuiContext,
-        _frame: &mut nice_plug_egui::Frame,
-    ) -> Result<(), nice_plug_egui::baseview::HandlerError> {
-        mxm_ui::theme::apply(&context);
-        mxm_ui::typography::apply(&context);
-        context.set_theme(mxm_ui::theme::preference());
-        self.gui_context = Some(gui_context);
+impl mxm_editor::Panel for MxmCreativeSamplerApp {
+    fn opened(&mut self, context: &egui::Context, _gui_context: &GuiContext) {
         // The default task is loading, even though category order still begins at Performance.
-        mxm_ui::paging::editor::request_card(&context, mxm_ui::paging::Key(3));
-        Ok(())
+        mxm_ui::paging::editor::request_card(context, mxm_ui::paging::Key(3));
     }
 
-    fn ui(&mut self, ui: &mut Ui, _frame: &mut nice_plug_egui::Frame) {
-        let Some(context) = self.gui_context.clone() else {
-            return;
-        };
+    fn ui(&mut self, ui: &mut Ui, context: &GuiContext) {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(40));
         let revision = self.params.assets.revision();
@@ -248,7 +219,7 @@ impl NiceEguiApp for MxmCreativeSamplerApp {
         );
     }
 
-    fn editor_closed(&mut self) {
+    fn closed(&mut self, host: &GuiContext) {
         // **The same decision as a frame, with one thing taken away: there is no next frame.**
         // A `Wait` here would leave the revision staged for whenever an editor is opened again,
         // which is correct — the `handled` watermark is what makes a later editor finish the job —
@@ -256,16 +227,13 @@ impl NiceEguiApp for MxmCreativeSamplerApp {
         let revision = self.params.assets.revision();
         let status = self.params.assets.status();
         let action = settle_action(revision, self.params.assets.handled(), &status);
-        if let Some(context) = self.gui_context.clone() {
-            settle(
-                self.params.as_ref(),
-                &context.param_setter(),
-                revision,
-                &status,
-                action,
-            );
-        }
-        self.gui_context = None;
+        settle(
+            self.params.as_ref(),
+            &host.param_setter(),
+            revision,
+            &status,
+            action,
+        );
     }
 }
 
@@ -300,7 +268,7 @@ pub fn panel(
     // **The developer channel, before the cursor moves.** A category request lands on that
     // category's first card; 127 is the tabless Parameters surface. The paging renderer defers either
     // while `hold` says another surface owns the keyboard.
-    mxm_ui::paging::editor::developer_request(ui.ctx(), view, telemetry.take_view_request());
+    mxm_ui::paging::editor::developer_request(ui.ctx(), view, telemetry.dev.take_view());
     if *view == mxm_ui::paging::PARAMETERS {
         // No cards, so no cursor: stopped, or an invisible cursor left from the musician page — the
         // master output's card included — would keep the arrows its sliders need.
@@ -308,19 +276,12 @@ pub fn panel(
     } else {
         mxm_ui::navigation::paged_with_bar(ui.ctx(), nav, busy, &[crate::sections::MASTER]);
     }
-    if let Some(open) = telemetry.take_browser_request() {
+    if let Some(open) = telemetry.dev.take_browser() {
         presets.set_browser_open(open);
     }
     // Applied and never stored: a capture run must not rewrite the choice made in the app bar.
-    if let Some(preference) = telemetry
-        .take_theme_request()
-        .and_then(mxm_ui::theme::from_index)
-    {
-        ui.ctx().set_theme(preference);
-    }
+    mxm_ui::shell::developer_theme(ui.ctx(), &telemetry.dev);
     let tokens = tokens_for(ui);
-    let peak = telemetry.take_peak();
-    let clipped = telemetry.clipped();
     mxm_ui::AppBar::new(crate::NAME).show_with(
         ui,
         &tokens,
@@ -344,9 +305,7 @@ pub fn panel(
             );
         },
         |ui| {
-            if mxm_ui::shell::level_meter(ui, &tokens, peak, clipped) {
-                telemetry.clear_clip();
-            }
+            mxm_ui::shell::peak_meter(ui, &tokens, &telemetry.meter);
             // **Design system §3.1 slot 6**: the master output control belongs beside the level and
             // clip indicator, not filed with voice allocation. It stays an ordinary host parameter
             // — automatable, and reachable by the keyboard cursor through `navigation::at` — so
@@ -424,7 +383,7 @@ fn parameters_view(
                 None if id.starts_with("mod_") => {
                     Bound::new(id, param, "How far this route moves its target.").bipolar()
                 }
-                None => Bound::new(id, param, mxm_preset::ErasedParam::name(param)),
+                None => Bound::new(id, param, mxm_params::ErasedParam::name(param)),
             },
         )
         .collect();
@@ -624,16 +583,16 @@ fn write_arrival(
             &params.b_root,
         )
     };
-    let write = |param: &dyn mxm_preset::ErasedParam, normalised: f32| {
+    let write = |param: &dyn mxm_params::ErasedParam, normalised: f32| {
         param.begin(setter);
         param.set(setter, normalised);
         param.end(setter);
     };
-    write(start, mxm_preset::ErasedParam::default_normalised(start));
-    write(end, mxm_preset::ErasedParam::default_normalised(end));
+    write(start, mxm_params::ErasedParam::default_normalised(start));
+    write(end, mxm_params::ErasedParam::default_normalised(end));
     let (from, to) = arrived.loop_points.unwrap_or((
-        mxm_preset::ErasedParam::default_normalised(loop_start),
-        mxm_preset::ErasedParam::default_normalised(loop_end),
+        mxm_params::ErasedParam::default_normalised(loop_start),
+        mxm_params::ErasedParam::default_normalised(loop_end),
     ));
     write(loop_start, from);
     write(loop_end, to);
@@ -1169,7 +1128,7 @@ mod tests {
 
         // The control: a crop moved with no new source still ramps, so the check can see one.
         let host = Ledger::default();
-        mxm_preset::ErasedParam::set(&params.a_start, &ParamSetter::new(&host), 0.35);
+        mxm_params::ErasedParam::set(&params.a_start, &ParamSetter::new(&host), 0.35);
         plugin.render_block_for_test(&mut one.0, &mut one.1);
         assert_eq!(
             ramping(&params),
@@ -1213,7 +1172,7 @@ mod tests {
 
         // Layer B's crop is moving under automation when layer A receives a new source.
         let host = Ledger::default();
-        mxm_preset::ErasedParam::set(&params.b_start, &ParamSetter::new(&host), 0.35);
+        mxm_params::ErasedParam::set(&params.b_start, &ParamSetter::new(&host), 0.35);
         staged(&params, Arrival::File(Some(a_loop())));
         settle(
             &params,
@@ -2138,7 +2097,7 @@ mod tests {
 
         // Tone, Generators, Modulators, Performance: each category's first card in authored order.
         for (request, first) in [(4u8, 6u64), (3, 3), (1, 1), (0, 0)] {
-            telemetry.request_view(request);
+            telemetry.dev.request_view(request);
             frames(minimum, &mut view, &mut presets);
             assert_eq!(view, 0, "category {request} left the musician pages");
             assert!(
@@ -2150,7 +2109,7 @@ mod tests {
         // Sequencers and Effects have no cards here, so asking for them moves nothing.
         for request in [2u8, 5] {
             let before = selected_page();
-            telemetry.request_view(request);
+            telemetry.dev.request_view(request);
             frames(minimum, &mut view, &mut presets);
             assert_eq!(
                 selected_page(),
@@ -2160,12 +2119,12 @@ mod tests {
         }
 
         let tall = egui::vec2(REFERENCE.0 as f32, 8_000.0);
-        telemetry.request_view(PARAMETERS as u8);
+        telemetry.dev.request_view(PARAMETERS as u8);
         let texts = frames(tall, &mut view, &mut presets);
         assert_eq!(view, PARAMETERS);
         // A flat list with no card to shorten a name: each parameter under its full name.
         for (id, param) in mxm_preset::Instrument::parameters(&params) {
-            let label = mxm_preset::ErasedParam::name(param).to_owned();
+            let label = mxm_params::ErasedParam::name(param).to_owned();
             assert!(
                 texts.contains(&label),
                 "the Parameters surface lacks {id} ({label})"
@@ -2182,7 +2141,7 @@ mod tests {
             "the Parameters surface has no cards, so nothing registers with the cursor"
         );
 
-        telemetry.request_view(0);
+        telemetry.dev.request_view(0);
         let texts = frames(tall, &mut view, &mut presets);
         assert_eq!(
             view, 0,
@@ -2197,7 +2156,7 @@ mod tests {
             "the musician page registers its controls with the cursor again"
         );
 
-        telemetry.request_theme(1);
+        telemetry.dev.request_theme(1);
         frames(tall, &mut view, &mut presets);
         assert_eq!(
             ctx.options(|options| options.theme_preference),
@@ -2205,10 +2164,10 @@ mod tests {
             "CC 116 value 1 did not apply dark"
         );
 
-        telemetry.request_browser(true);
+        telemetry.dev.request_browser(true);
         frames(tall, &mut view, &mut presets);
         assert!(presets.is_browser_open(), "CC 117 did not open the browser");
-        telemetry.request_browser(false);
+        telemetry.dev.request_browser(false);
         frames(tall, &mut view, &mut presets);
         assert!(
             !presets.is_browser_open(),
