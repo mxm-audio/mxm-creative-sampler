@@ -132,6 +132,15 @@ pub struct Sample {
     periods: Vec<f32>,
 }
 
+/// A sample's load-time analysis, made by [`Sample::analyse`] apart from the sample: its onsets,
+/// its channels' mix and its period track (the fields of [`Sample`] of those names).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Analysis {
+    pub transients: Vec<u32>,
+    pub mono_mix: [f32; 2],
+    pub periods: Vec<f32>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SampleError {
     Empty,
@@ -155,6 +164,15 @@ impl Sample {
     /// machine and scales with length. The plugin calls this off the audio thread, behind the
     /// stage/commit barrier that keeps new audio from being heard through the old patch.
     pub fn new(frames: Vec<[f32; 2]>, sample_rate: f32) -> Result<Self, SampleError> {
+        let analysis = Self::analyse(&frames, sample_rate)?;
+        Ok(Self::from_analysis(frames, sample_rate, analysis))
+    }
+
+    /// **The load-time analysis alone**, checked as [`Sample::new`] checks its source, for a caller
+    /// that builds the sample somewhere it can't allocate: the web tracker analyses off its audio
+    /// thread, and its AudioWorklet puts the sample together with [`Sample::from_analysis`] from
+    /// buffers it reserved at its start. Allocates and walks the source as `new` does.
+    pub fn analyse(frames: &[[f32; 2]], sample_rate: f32) -> Result<Analysis, SampleError> {
         if frames.is_empty() {
             return Err(SampleError::Empty);
         }
@@ -164,16 +182,42 @@ impl Sample {
         if frames.iter().flatten().any(|value| !value.is_finite()) {
             return Err(SampleError::NonFinite);
         }
-        let mono_mix = choose_mono_mix(&frames);
-        let transients = detect_transients(&frames, mono_mix, sample_rate)?;
-        let periods = track_periods(&frames, mono_mix, sample_rate)?;
-        Ok(Self {
-            frames,
-            sample_rate,
+        let mono_mix = choose_mono_mix(frames);
+        let transients = detect_transients(frames, mono_mix, sample_rate)?;
+        let periods = track_periods(frames, mono_mix, sample_rate)?;
+        Ok(Analysis {
             transients,
             mono_mix,
             periods,
         })
+    }
+
+    /// A sample from its frames and **the analysis [`Sample::analyse`] made of exactly those
+    /// frames at that rate**: nothing is checked, analysed or allocated, so an audio thread can
+    /// call it. Analysis of other frames makes a sample its readers misread.
+    #[must_use]
+    pub fn from_analysis(frames: Vec<[f32; 2]>, sample_rate: f32, analysis: Analysis) -> Self {
+        Self {
+            frames,
+            sample_rate,
+            transients: analysis.transients,
+            mono_mix: analysis.mono_mix,
+            periods: analysis.periods,
+        }
+    }
+
+    /// The sample taken apart, its buffers handed back whole, so a caller that reserved them can
+    /// use them again without allocating.
+    #[must_use]
+    pub fn into_parts(self) -> (Vec<[f32; 2]>, Analysis) {
+        (
+            self.frames,
+            Analysis {
+                transients: self.transients,
+                mono_mix: self.mono_mix,
+                periods: self.periods,
+            },
+        )
     }
 
     pub fn frames(&self) -> &[[f32; 2]] {
@@ -4534,6 +4578,9 @@ pub struct Engine {
     /// `note_off` has no parameters of its own and a release must not consult a different mode
     /// from the press it answers, so the engine remembers the one it was last told.
     mode: VoiceMode,
+    /// The grains this engine shares among its sounding layers: [`GRAIN_BUDGET`] unless a host
+    /// running several engines caps them together ([`Engine::set_grain_budget`]).
+    grain_budget: usize,
 }
 
 impl Default for Engine {
@@ -4566,7 +4613,16 @@ impl Engine {
             performance: Performance::default(),
             ledger: Ledger::default(),
             mode: VoiceMode::Poly,
+            grain_budget: GRAIN_BUDGET,
         }
+    }
+
+    /// The grains this engine shares among its sounding layers, from one up to [`GRAIN_BUDGET`]: a
+    /// host running several engines on a phone holds them to a total of its own (the web
+    /// tracker's), each engine taking its part. A grain past a share already playing ends as
+    /// every grain does; none is cut.
+    pub fn set_grain_budget(&mut self, budget: usize) {
+        self.grain_budget = budget.clamp(1, GRAIN_BUDGET);
     }
 
     /// Fills `out` with every grain sounding on `layer`, and returns how many were written.
@@ -5130,7 +5186,7 @@ impl Engine {
         // to get unconditionally. A voice that is releasing still owns its grains, so it still
         // counts — `active_voices` includes tailing voices, which is what this needs.
         let layers_loaded = samples.iter().filter(|s| s.is_some()).count().max(1);
-        let share = GRAIN_BUDGET / (self.active_voices() * layers_loaded).max(1);
+        let share = self.grain_budget / (self.active_voices() * layers_loaded).max(1);
         let share = share.min(MAX_GRAINS_PER_LAYER);
         let mut output = Stereo::default();
         for voice in &mut self.voices {
@@ -6475,6 +6531,25 @@ mod tests {
         assert_eq!(released_born, 2);
     }
 
+    /// Analysed apart and put together, a sample is the one `Sample::new` makes, and its parts come
+    /// back whole for another.
+    #[test]
+    fn a_sample_from_its_analysis_is_the_one_new_makes() {
+        let frames: Vec<[f32; 2]> = (0..9_600)
+            .map(|i| {
+                let x = (i as f32 * 0.05).sin() * if i % 2_400 < 200 { 1.0 } else { 0.3 };
+                [x, -0.5 * x]
+            })
+            .collect();
+        let made = Sample::new(frames.clone(), 48_000.0).unwrap();
+        let analysis = Sample::analyse(&frames, 48_000.0).unwrap();
+        let built = Sample::from_analysis(frames, 48_000.0, analysis);
+        assert_eq!(built, made);
+        let (frames, analysis) = built.into_parts();
+        assert_eq!(Sample::from_analysis(frames, 48_000.0, analysis), made);
+        assert_eq!(Sample::analyse(&[], 48_000.0), Err(SampleError::Empty));
+    }
+
     #[test]
     fn tiny_regions_and_extreme_character_stay_finite() {
         let sample = Sample::new(vec![[0.25, -0.25]], 48_000.0).unwrap();
@@ -7421,6 +7496,38 @@ mod tests {
             eight / 8 < one,
             "sharing did not favour the sparser texture: {one} on one note, {eight} across eight"
         );
+    }
+
+    /// A host holding several engines to a total of its own gives each its part
+    /// (`Engine::set_grain_budget`): never more grains than that, a dense note still sounding.
+    #[test]
+    fn a_grain_budget_set_lower_is_never_exceeded() {
+        let sample = tone(48_000);
+        let mut params = Params {
+            attack_s: 0.001,
+            sustain: 1.0,
+            ..Params::default()
+        };
+        params.layers[0] = LayerParams {
+            reader: Reader::Grain,
+            loop_mode: LoopMode::Forward,
+            grain_size_s: 1.0,
+            grain_density_hz: 200.0,
+            grain_position_variation: 0.5,
+            grain_onset_timing: 0.5,
+            ..LayerParams::default()
+        };
+        let mut engine = Engine::default();
+        engine.set_grain_budget(24);
+        engine.note_on(Note::midi(60, 1.0), [Some(&sample), None], &params);
+        let (mut peak, mut loudest) = (0usize, 0.0f32);
+        for _ in 0..48_000 {
+            let out = engine.render([Some(&sample), None], &params);
+            peak = peak.max(engine.active_grains());
+            loudest = loudest.max(out.left.abs());
+        }
+        assert!(peak > 0 && peak <= 24, "{peak} grains under a budget of 24");
+        assert!(loudest > 0.01, "the note sounds: {loudest}");
     }
 
     #[test]

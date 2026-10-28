@@ -4,9 +4,9 @@ Parent: [`../AGENTS.md`](../AGENTS.md)
 
 # Purpose
 
-This repository's CLAP plugin: a thin nice-plug shell over the framework-free DSP crate —
-parameters, host contract, event handling and an editor. It keeps the conventions every MXM
-plugin keeps. The full text, with the reasons, measurements and history, is mxm-kit's
+This repository's plugin, a CLAP and a VST3: a thin nice-plug shell over the framework-free DSP and
+state crates — parameters, host contract, event handling and an editor. It keeps the conventions
+every MXM plugin keeps. The full text, with the reasons, measurements and history, is mxm-kit's
 [`docs/plugin-conventions.md`](https://github.com/mxm-audio/mxm-kit/blob/main/docs/plugin-conventions.md);
 this file is their contract, one line per rule, each linking to its section. What is true of this
 machine only lives in its own `AGENTS.md` below.
@@ -14,7 +14,8 @@ machine only lives in its own `AGENTS.md` below.
 # Ownership
 
 - Owns each `plugins/<plugin>/`: `Cargo.toml`, `README.md`, `control-map.json`, `presets/`, `src/`
-  and `host-tests/`. Not the DSP (`crates/<plugin>-dsp`) and not styling (mxm-kit's `mxm-ui`).
+  and `host-tests/`. Not the DSP (`crates/<plugin>-dsp`), not what its state means
+  (`crates/<plugin>-state`) and not styling (mxm-kit's `mxm-ui`).
 - `host-tests/` is the plugin heard through MXM Player, a separate package so `cargo test -p
   <plugin>` (the fast tier) never builds the player. The slow tier: `cargo xtask bundle <plugin>
   --release`, then `cargo test -p <plugin>-host-tests`. [More](https://github.com/mxm-audio/mxm-kit/blob/main/docs/plugin-conventions.md#ownership)
@@ -32,10 +33,14 @@ machine only lives in its own `AGENTS.md` below.
   `AGENTS.md`.
 - **Presets** ([§](https://github.com/mxm-audio/mxm-kit/blob/main/docs/plugin-conventions.md#a-preset-is-parameter-values-and-every-instrument-stores-them-the-same-way)):
   through `mxm-preset` (`impl mxm_preset::Instrument`). Every instrument ships fifty factory sounds,
-  an effect what its brief justifies once it has a control beyond level. Factory presets are
-  compiled in; `v` is authoritative and `text` never read; applying is bracketed parameter writes
-  with the target set resolved first. User presets live under the injected config root, collection
-  content under `data_local_dir`. Favourites are per person and sort first; dirty is a comparison.
+  an effect what its brief justifies once it has a control beyond level. Factory presets are files
+  in `<crate>/presets/`, in its `order.txt`'s order, that `cargo xtask bundle` checks and installs
+  for the plugin's version in `mxm/<clap id>/factory/<version>/` under the local data
+  directory; the plugin reads them there (`Instrument::version`), and any CLAP host
+  lists and loads them (`CLAP_PRESETS`, `preset_loader`). `v` is authoritative and
+  `text` never read; applying is bracketed parameter writes with the target set resolved first.
+  User presets live under the injected config root, collection content under `data_local_dir`.
+  Favourites are per person and sort first; dirty is a comparison.
 - **Modulation** ([§](https://github.com/mxm-audio/mxm-kit/blob/main/docs/plugin-conventions.md#every-instruments-modulation-is-the-shared-routing)): the
   shared routing (`mxm-modulation`, `mxm-modulation-params`), with a source chosen on the card it
   moves. A target is named for what it moves, one per parameter unless the law differs; the
@@ -48,6 +53,10 @@ machine only lives in its own `AGENTS.md` below.
   changed or reused. Both are public interface.
 - **nice-plug, not nih-plug** ([§](https://github.com/mxm-audio/mxm-kit/blob/main/docs/plugin-conventions.md#this-is-nice-plug-not-nih-plug)): `activate`, an
   associated `type Editor`, `nice_export_clap!`; declare `CLAP_FEATURES` and `AUDIO_IO_LAYOUTS`.
+- **A CLAP and a VST3** ([§](https://github.com/mxm-audio/mxm-kit/blob/main/docs/plugin-conventions.md#every-plugin-is-a-clap-and-a-vst3)):
+  nice-plug's `vst3` feature, `impl Vst3Plugin` and `nice_export_vst3!`; `VST3_CLASS_ID` written
+  out and permanent, `VST3_SUBCATEGORIES` from the CLAP features, both held by the kit's
+  `formats` checks. No Linux-only format and no AAX. The control map is the CLAP's alone.
 - **Parameters** ([§](https://github.com/mxm-audio/mxm-kit/blob/main/docs/plugin-conventions.md#parameters)): gain stores linear gain; skewed ranges for frequency,
   gain and wide pitch spans; a unit switch chosen from the rounded reading; sentence-case names; no
   help text on the panel (tooltips written for the player, held by `speaks_to_the_player`); a
@@ -100,7 +109,7 @@ machine only lives in its own `AGENTS.md` below.
 ```bash
 cargo test -p mxm-creative-sampler
 cargo clippy -p mxm-creative-sampler --all-targets
-cargo xtask bundle mxm-creative-sampler --release          # -> target/bundled/mxm-creative-sampler.clap
+cargo xtask bundle mxm-creative-sampler --release          # -> target/bundled/mxm-creative-sampler.clap and .vst3, installed
 clap-validator validate "target/bundled/mxm-creative-sampler.clap"
 ```
 

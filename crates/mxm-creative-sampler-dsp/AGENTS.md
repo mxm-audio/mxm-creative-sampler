@@ -44,7 +44,7 @@ here. The plugin prepares decoded files and owns publication/reclamation.
 
 - `src/routing.rs` declares sources, targets and each pair's reach (`FULL_SCALE`), and owns no patch:
   `Engine::new` starts with `Routing::new()`, and the plugin supplies its compiled Init
-  (`plugins/mxm-creative-sampler/src/init.rs`) before rendering.
+  (`crates/mxm-creative-sampler-state/src/init.rs`) before rendering.
 - **Source order is load-bearing** (earlier reads this sample, later last sample's); the layers'
   audio is declared last, so every route from it is backward. LFOs are evaluated once per sample and
   published into every active voice frame; no third frame scope exists.
@@ -77,7 +77,9 @@ here. The plugin prepares decoded files and owns publication/reclamation.
   Reads use the layer's own `LoopMode`; head positions wrap in the reader's float domain.
 - **The period track narrows the search only**: not the window length, and not within one window
   of an onset ([§ period](NOTES.md#the-period-narrows-the-search-and-the-window-stayed-fixed)).
-- **Grain** draws on the shared `GRAIN_BUDGET`; its five variation controls stay independent
+- **Grain** draws on the shared `GRAIN_BUDGET`, or the smaller budget a host running several
+  engines gives each (`Engine::set_grain_budget`; the web tracker holds a song to W0's cap,
+  `a_grain_budget_set_lower_is_never_exceeded`); its five variation controls stay independent
   (`spread_and_scatter_are_independent`, `scatter_decorrelates_without_panning_or_reversing`).
   Travel advances per sample on Stretch's law
   (`grain_travel_traverses_the_region_and_does_not_stall_on_a_saturated_pool`).
@@ -100,7 +102,11 @@ here. The plugin prepares decoded files and owns publication/reclamation.
 ## Sample analysis ([§ onset map](NOTES.md#the-onset-map-is-part-of-constructing-a-sample), [§ root](NOTES.md#naming-the-note-a-sample-is-playing))
 
 - Onset map and period track are built in `Sample::new`, before publication, with no fallback, and
-  never serialised. The analysis mono mix is chosen once at load.
+  never serialised. The analysis mono mix is chosen once at load. `Sample::analyse` makes the same
+  analysis apart, and `Sample::from_analysis` puts a sample together from it with nothing checked
+  or allocated, for a caller that can't allocate where it publishes (the web tracker's
+  AudioWorklet); `into_parts` hands the buffers back. Analysis of other frames is the caller's
+  error, so only `analyse`'s own output goes in.
 - Every buffer sized from the source is reserved fallibly (`SampleError::Allocation`,
   `tests/allocation_refusal.rs`). Markers are walked with a per-layer cursor, not searched.
 - Analyses **decline rather than guess**. `detect_root` is YIN from the region start, after leading
