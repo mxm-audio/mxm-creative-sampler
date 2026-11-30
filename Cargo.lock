@@ -1243,7 +1243,7 @@ version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ab8ecd87370524b461f8557c119c405552c396ed91fc0a8eec68679eab26f94a"
 dependencies = [
- "libloading 0.7.4",
+ "libloading 0.8.9",
 ]
 
 [[package]]
@@ -1530,7 +1530,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2573,7 +2573,7 @@ dependencies = [
 [[package]]
 name = "mxm-audio-file"
 version = "0.4.1"
-source = "git+https://github.com/mxm-audio/mxm-kit?branch=main#7b9130b7a410eff0055c8611603e4043a572fe44"
+source = "git+https://github.com/mxm-audio/mxm-kit?branch=main#e4993f54a686baade7fdd581d64209d23aa6e3f5"
 dependencies = [
  "aifc",
  "flacenc",
@@ -2583,7 +2583,7 @@ dependencies = [
 [[package]]
 name = "mxm-audio-file-decode"
 version = "0.4.1"
-source = "git+https://github.com/mxm-audio/mxm-kit?branch=main#7b9130b7a410eff0055c8611603e4043a572fe44"
+source = "git+https://github.com/mxm-audio/mxm-kit?branch=main#e4993f54a686baade7fdd581d64209d23aa6e3f5"
 dependencies = [
  "symphonia",
 ]
@@ -2591,7 +2591,7 @@ dependencies = [
 [[package]]
 name = "mxm-control-map"
 version = "0.4.1"
-source = "git+https://github.com/mxm-audio/mxm-kit?branch=main#7b9130b7a410eff0055c8611603e4043a572fe44"
+source = "git+https://github.com/mxm-audio/mxm-kit?branch=main#e4993f54a686baade7fdd581d64209d23aa6e3f5"
 dependencies = [
  "serde",
  "serde_json",
@@ -2664,12 +2664,12 @@ dependencies = [
 [[package]]
 name = "mxm-dsp"
 version = "0.4.1"
-source = "git+https://github.com/mxm-audio/mxm-kit?branch=main#7b9130b7a410eff0055c8611603e4043a572fe44"
+source = "git+https://github.com/mxm-audio/mxm-kit?branch=main#e4993f54a686baade7fdd581d64209d23aa6e3f5"
 
 [[package]]
 name = "mxm-editor"
 version = "0.4.1"
-source = "git+https://github.com/mxm-audio/mxm-kit?branch=main#7b9130b7a410eff0055c8611603e4043a572fe44"
+source = "git+https://github.com/mxm-audio/mxm-kit?branch=main#e4993f54a686baade7fdd581d64209d23aa6e3f5"
 dependencies = [
  "egui",
  "mxm-ui",
@@ -2680,12 +2680,20 @@ dependencies = [
 [[package]]
 name = "mxm-keys"
 version = "0.4.1"
-source = "git+https://github.com/mxm-audio/mxm-kit?branch=main#7b9130b7a410eff0055c8611603e4043a572fe44"
+source = "git+https://github.com/mxm-audio/mxm-kit?branch=main#e4993f54a686baade7fdd581d64209d23aa6e3f5"
+
+[[package]]
+name = "mxm-lfo"
+version = "0.4.1"
+source = "git+https://github.com/mxm-audio/mxm-kit?branch=main#e4993f54a686baade7fdd581d64209d23aa6e3f5"
+dependencies = [
+ "mxm-rng",
+]
 
 [[package]]
 name = "mxm-measure"
 version = "0.4.1"
-source = "git+https://github.com/mxm-audio/mxm-kit?branch=main#7b9130b7a410eff0055c8611603e4043a572fe44"
+source = "git+https://github.com/mxm-audio/mxm-kit?branch=main#e4993f54a686baade7fdd581d64209d23aa6e3f5"
 dependencies = [
  "mxm-rng",
 ]
@@ -2693,14 +2701,15 @@ dependencies = [
 [[package]]
 name = "mxm-modulation"
 version = "0.4.1"
-source = "git+https://github.com/mxm-audio/mxm-kit?branch=main#7b9130b7a410eff0055c8611603e4043a572fe44"
+source = "git+https://github.com/mxm-audio/mxm-kit?branch=main#e4993f54a686baade7fdd581d64209d23aa6e3f5"
 
 [[package]]
 name = "mxm-modulation-params"
 version = "0.4.1"
-source = "git+https://github.com/mxm-audio/mxm-kit?branch=main#7b9130b7a410eff0055c8611603e4043a572fe44"
+source = "git+https://github.com/mxm-audio/mxm-kit?branch=main#e4993f54a686baade7fdd581d64209d23aa6e3f5"
 dependencies = [
  "egui",
+ "mxm-lfo",
  "mxm-modulation",
  "mxm-params",
  "mxm-ui",
@@ -2710,7 +2719,7 @@ dependencies = [
 [[package]]
 name = "mxm-params"
 version = "0.4.1"
-source = "git+https://github.com/mxm-audio/mxm-kit?branch=main#7b9130b7a410eff0055c8611603e4043a572fe44"
+source = "git+https://github.com/mxm-audio/mxm-kit?branch=main#e4993f54a686baade7fdd581d64209d23aa6e3f5"
 dependencies = [
  "egui",
  "mxm-tempo",
@@ -2721,7 +2730,7 @@ dependencies = [
 [[package]]
 name = "mxm-player"
 version = "0.1.0"
-source = "git+https://github.com/mxm-audio/mxm-player?branch=main#ba78bb5a64a68ccd6a9cd85a0ec11fb52014778b"
+source = "git+https://github.com/mxm-audio/mxm-player?branch=main#b8e7804360206b8980ee7ea80b3300eae96c48c9"
 dependencies = [
  "clack-extensions",
  "clack-host",
@@ -2751,7 +2760,7 @@ dependencies = [
 [[package]]
 name = "mxm-player-harness"
 version = "0.2.1"
-source = "git+https://github.com/mxm-audio/mxm-player?branch=main#ba78bb5a64a68ccd6a9cd85a0ec11fb52014778b"
+source = "git+https://github.com/mxm-audio/mxm-player?branch=main#b8e7804360206b8980ee7ea80b3300eae96c48c9"
 dependencies = [
  "clack-extensions",
  "clack-host",
@@ -2764,7 +2773,7 @@ dependencies = [
 [[package]]
 name = "mxm-plugin-test"
 version = "0.4.1"
-source = "git+https://github.com/mxm-audio/mxm-kit?branch=main#7b9130b7a410eff0055c8611603e4043a572fe44"
+source = "git+https://github.com/mxm-audio/mxm-kit?branch=main#e4993f54a686baade7fdd581d64209d23aa6e3f5"
 dependencies = [
  "egui",
  "egui_kittest",
@@ -2778,7 +2787,7 @@ dependencies = [
 [[package]]
 name = "mxm-preset"
 version = "0.4.1"
-source = "git+https://github.com/mxm-audio/mxm-kit?branch=main#7b9130b7a410eff0055c8611603e4043a572fe44"
+source = "git+https://github.com/mxm-audio/mxm-kit?branch=main#e4993f54a686baade7fdd581d64209d23aa6e3f5"
 dependencies = [
  "dirs",
  "egui",
@@ -2792,22 +2801,22 @@ dependencies = [
 [[package]]
 name = "mxm-rng"
 version = "0.4.1"
-source = "git+https://github.com/mxm-audio/mxm-kit?branch=main#7b9130b7a410eff0055c8611603e4043a572fe44"
+source = "git+https://github.com/mxm-audio/mxm-kit?branch=main#e4993f54a686baade7fdd581d64209d23aa6e3f5"
 
 [[package]]
 name = "mxm-telemetry"
 version = "0.4.1"
-source = "git+https://github.com/mxm-audio/mxm-kit?branch=main#7b9130b7a410eff0055c8611603e4043a572fe44"
+source = "git+https://github.com/mxm-audio/mxm-kit?branch=main#e4993f54a686baade7fdd581d64209d23aa6e3f5"
 
 [[package]]
 name = "mxm-tempo"
 version = "0.4.1"
-source = "git+https://github.com/mxm-audio/mxm-kit?branch=main#7b9130b7a410eff0055c8611603e4043a572fe44"
+source = "git+https://github.com/mxm-audio/mxm-kit?branch=main#e4993f54a686baade7fdd581d64209d23aa6e3f5"
 
 [[package]]
 name = "mxm-ui"
 version = "0.4.1"
-source = "git+https://github.com/mxm-audio/mxm-kit?branch=main#7b9130b7a410eff0055c8611603e4043a572fe44"
+source = "git+https://github.com/mxm-audio/mxm-kit?branch=main#e4993f54a686baade7fdd581d64209d23aa6e3f5"
 dependencies = [
  "dirs",
  "egui",
@@ -2820,7 +2829,7 @@ dependencies = [
 [[package]]
 name = "mxm-vst3-host"
 version = "0.4.1"
-source = "git+https://github.com/mxm-audio/mxm-kit?branch=main#7b9130b7a410eff0055c8611603e4043a572fe44"
+source = "git+https://github.com/mxm-audio/mxm-kit?branch=main#e4993f54a686baade7fdd581d64209d23aa6e3f5"
 dependencies = [
  "clack-extensions",
  "clack-plugin",
@@ -2838,7 +2847,7 @@ dependencies = [
 [[package]]
 name = "mxm-xtask"
 version = "0.4.1"
-source = "git+https://github.com/mxm-audio/mxm-kit?branch=main#7b9130b7a410eff0055c8611603e4043a572fe44"
+source = "git+https://github.com/mxm-audio/mxm-kit?branch=main#e4993f54a686baade7fdd581d64209d23aa6e3f5"
 dependencies = [
  "anyhow",
  "cargo_metadata",
@@ -2941,7 +2950,7 @@ dependencies = [
 [[package]]
 name = "nice-plug"
 version = "0.4.2"
-source = "git+https://github.com/mxm-audio/nice-plug?branch=main#987806f54158ee21f910cf59578f5f35b831651c"
+source = "git+https://github.com/mxm-audio/nice-plug?branch=main#4e447c801a9b8d10f7734ce85076c468cf477c9a"
 dependencies = [
  "anyhow",
  "anymap3",
@@ -3005,7 +3014,7 @@ dependencies = [
 [[package]]
 name = "nice-plug-egui"
 version = "0.5.1"
-source = "git+https://github.com/mxm-audio/nice-plug-egui?branch=main#2c85c33189ea9d44ec13600b6e41dbe4644c8463"
+source = "git+https://github.com/mxm-audio/nice-plug-egui?branch=main#ce4f7f8d41b7b8214b709dcf6863702ddd29cab3"
 dependencies = [
  "crossbeam",
  "egui",
@@ -4061,7 +4070,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4633,7 +4642,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix 1.1.4",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4864,7 +4873,7 @@ checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
 [[package]]
 name = "tutti"
 version = "0.1.0"
-source = "git+https://github.com/mxm-audio/tutti?branch=main#e7ef20f27ff29af5d14e7a9048e5aa21d60e6708"
+source = "git+https://github.com/mxm-audio/tutti?branch=main#6a8ead22d7b9dfe39fecc02a251ecc9e20333076"
 dependencies = [
  "serde",
  "serde_json",
@@ -4874,7 +4883,7 @@ dependencies = [
 [[package]]
 name = "tutti-fs"
 version = "0.1.0"
-source = "git+https://github.com/mxm-audio/tutti?branch=main#e7ef20f27ff29af5d14e7a9048e5aa21d60e6708"
+source = "git+https://github.com/mxm-audio/tutti?branch=main#6a8ead22d7b9dfe39fecc02a251ecc9e20333076"
 dependencies = [
  "sha2",
  "tutti",
@@ -4884,7 +4893,7 @@ dependencies = [
 [[package]]
 name = "tutti-zip"
 version = "0.1.0"
-source = "git+https://github.com/mxm-audio/tutti?branch=main#e7ef20f27ff29af5d14e7a9048e5aa21d60e6708"
+source = "git+https://github.com/mxm-audio/tutti?branch=main#6a8ead22d7b9dfe39fecc02a251ecc9e20333076"
 dependencies = [
  "tutti",
  "zip",
@@ -4919,7 +4928,7 @@ checksum = "f2f6fb2847f6742cd76af783a2a2c49e9375d0a111c7bef6f71cd9e738c72d6e"
 dependencies = [
  "memoffset",
  "tempfile",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5476,7 +5485,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.48.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
