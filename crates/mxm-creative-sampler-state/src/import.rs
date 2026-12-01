@@ -16,6 +16,10 @@ use std::io::{Cursor, Read, Seek};
 use std::path::Path;
 
 use mxm_audio_file_decode::{AtLimit, Container, Decoded, Error, Keep, Limits};
+
+/// Every extension a file [`decode_file`] reads may carry, lower case, without the dot: the
+/// decoder's own list, so Load's dialog offers what an import reads and never spells `wav` alone.
+pub use mxm_audio_file_decode::EXTENSIONS;
 use mxm_creative_sampler_dsp::{LoopMode, Sample};
 
 use crate::params::{LAYERS, known};

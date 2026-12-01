@@ -66,7 +66,8 @@ saved state or a host's automation written today opens in every later version of
   state; the chunk never enters the payload.
 - Import (the state crate's `import::decode_file`) decodes by content, quantises once to canonical
   stereo i16, and on any failure keeps the current sound and names the error.
-  `MAX_FRAMES_PER_LAYER` is provisional. Open: Browse and the hints still say WAV.
+  `MAX_FRAMES_PER_LAYER` is provisional. Load's dialog offers `import::EXTENSIONS`, the decoder's
+  own list, and no hint names one format.
 - Every buffer a restore, preset or import sizes is reserved fallibly (the state crate's
   `payload::reserve`, `reserve_text`; the refusal tests enable its `refusal` feature from
   `[dev-dependencies]`); a refusal changes nothing. Payloads are validated in place and decoded
@@ -99,7 +100,7 @@ and count assertion in `preset.rs`, the `Bound` list/card row in `sections.rs`, 
 |---|---|---|---|---|---|
 | Generated | defaults | whole buffer | Forward | 0 | the name's key, else C4 |
 | A WAV with a usable loop | defaults | its frames | Forward or Alternate | 0 | the loop's pitch, else the name's key, else C4 |
-| A WAV without one | defaults | whole file | the layer's | the layer's | the name's key, else C4 |
+| Any other file | defaults | whole file | the layer's | the layer's | the name's key, else C4 |
 
 - The state crate's `import::resolve` decides from the staged sample (`AssetBank::with_staged`);
   `editor::write_arrival` writes each of its `Arrived::writes` as one complete gesture before
