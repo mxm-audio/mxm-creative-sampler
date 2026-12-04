@@ -555,7 +555,7 @@ checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
 [[package]]
 name = "baseview"
 version = "0.3.6"
-source = "git+https://github.com/mxm-audio/baseview?branch=main#96c6724208ef7c21072a402509651c334708ba7e"
+source = "git+https://github.com/mxm-audio/baseview?branch=main#1568058ea4eaa0eb27d4adc088272c164c68e7d5"
 dependencies = [
  "block2 0.6.2",
  "bytemuck",
