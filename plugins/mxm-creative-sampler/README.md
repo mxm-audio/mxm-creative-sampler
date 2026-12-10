@@ -13,7 +13,7 @@ the repository's [README](../../README.md). GPL-3.0-or-later — see the reposit
 1. Play the fresh patch: A contains the generated Init saw at C3/MIDI 48 with the owner-selected
    granular treatment and a transparent converter. Init is compiled in and cannot be overwritten.
 2. Drop a sound on the large Source canvas or directly on **A** — WAV, AIFF, FLAC, ALAC, MP3, AAC in M4A
-   or Ogg Vorbis. Browse is the secondary path, and still lists WAV files only for now. A WAV
+   or Ogg Vorbis. Load is the secondary path, and its dialog lists the same formats. A WAV
    that carries its own loop arrives looping at its loop points, and in tune when the loop is a
    pitch; Root holds the cents it lands on.
 3. Choose Repitch (duration follows pitch), Stretch (travel and pitch separate), or Grain.

@@ -923,7 +923,7 @@ fn sample(ui: &Ui, params: &MxmCreativeSamplerParams, shown: &Shown<'_>) -> Node
 /// What a layer chip says: its file name shortened from the middle, or how to fill it.
 fn chip_label(name: &str) -> String {
     if name.is_empty() {
-        "empty — drop a WAV".to_owned()
+        "empty — drop a sample".to_owned()
     } else {
         elided(name, CHIP_NAME_BUDGET)
     }
@@ -936,7 +936,8 @@ fn status_line(status: &LoadState) -> (String, Flow) {
     let letter = |layer: usize| if layer == 0 { "A" } else { "B" };
     match status {
         LoadState::Idle => (
-            "WAV • audio is embedded when the host saves state".to_owned(),
+            "WAV, AIFF, FLAC, MP3, M4A or Ogg • audio is embedded when the host saves state"
+                .to_owned(),
             Flow::Wrap,
         ),
         LoadState::Loading { layer, name } => (
@@ -1381,7 +1382,7 @@ fn chip(ui: &mut Ui, tokens: &Tokens, live: &mut Live<'_, '_>, layer: usize, int
                 .min_size(Vec2::new(CHIP_WIDTH, MIN_TARGET)),
         );
         let response = if name.is_empty() {
-            response.on_hover_text("Drop a WAV here, or select this layer and press Load.")
+            response.on_hover_text("Drop a sample here, or select this layer and press Load.")
         } else {
             response.on_hover_text(name)
         };
@@ -1404,11 +1405,11 @@ fn load_button(ui: &mut Ui, layer: usize, interactive: bool) {
         let picking = mxm_ui::offthread::running::<(usize, PathBuf)>(ui.ctx(), load_picker());
         let load = ui
             .add_enabled(!picking, egui::Button::new(LOAD))
-            .on_hover_text("Choose a WAV for the selected layer; dropping one on it is faster.");
+            .on_hover_text("Choose a sample for the selected layer; dropping one on it is faster.");
         if interactive && load.clicked() {
             mxm_ui::offthread::start(ui.ctx(), load_picker(), move || {
                 rfd::FileDialog::new()
-                    .add_filter("Wave audio", &["wav", "wave"])
+                    .add_filter("Audio", mxm_creative_sampler_state::import::EXTENSIONS)
                     .pick_file()
                     .map(|path| (layer, path))
             });
@@ -1449,7 +1450,7 @@ fn waveform(ui: &mut Ui, tokens: &Tokens, live: &mut Live<'_, '_>, interactive: 
         ui.painter().text(
             rect.center(),
             egui::Align2::CENTER_CENTER,
-            format!("DROP A WAV ON {}", if layer == 0 { "A" } else { "B" }),
+            format!("DROP A SAMPLE ON {}", if layer == 0 { "A" } else { "B" }),
             egui::FontId::proportional(16.0),
             tokens.text_secondary,
         );
