@@ -684,10 +684,9 @@ every path shares `stage_layer` and the editor could not otherwise tell.
 
 ### A WAV that carries its loop arrives looping, at its own frames
 
-**The owner's words, of a folder of JD-800 waves: *they were made for looping*** (2026-09-14,
-`plans/plan-sampler-wav-loop-import.md`, in the private archive). 91 of those 108
-files carry a RIFF `smpl` loop, and the importer read none of them, so an attack wave on a looping
-layer repeated the whole file, attack included.
+**The owner's words, of a folder of JD-800 waves: *they were made for looping*** (2026-09-14).
+91 of those 108 files carry a RIFF `smpl` loop, and the importer read none of them, so an attack
+wave on a looping layer repeated the whole file, attack included.
 
 **The chunk is read beside the decoder, on the task thread, for a WAV only, and never fails an import**
 (`wav_loop::read_loop`). The decoder returns audio and no chunk, so the RIFF list is walked header by
@@ -1269,8 +1268,7 @@ move because the opposed direction lives in the route's **scale**, not in the kn
 `MAX_LOOP_CROSSFADE_S`.** The seam itself — the virtual loop signal, room order and borrowing, the
 gain law, Grain's exclusion — belongs to the DSP and is documented in
 [`crates/mxm-creative-sampler-dsp/NOTES.md`](../../crates/mxm-creative-sampler-dsp/NOTES.md#a-forward-loops-seam-is-a-property-of-the-frames-read). The
-plugin owns the parameter, its reading and where it is drawn. Delivered by
-`plans/plan-sampler-loop-crossfade.md`, in the private archive.
+plugin owns the parameter, its reading and where it is drawn.
 
 - **It reads in milliseconds below a second and in seconds above**, the branch decided on the rounded
   millisecond reading so the two units partition the travel; `every_parameter_round_trips_its_own_text`
@@ -1309,7 +1307,7 @@ every page, light and dark, at the init patch:
 
 ### The modulation conversion, and what it cost
 
-**This is the collection's second instrument on `plans/plan-modulation-routing.md` (in the private archive), and the first polyphonic one.**
+**This is the collection's second instrument on the shared modulation routing, and the first polyphonic one.**
 Five targets — Amplitude, Cutoff, Pitch, and each layer's Scan speed — by eleven sources, a presence
 and a signed amount each. `crates/mxm-creative-sampler-dsp/src/routing.rs` is the instrument's own
 declaration; `src/routes.rs` is its parameters, their ids mechanically derived from one

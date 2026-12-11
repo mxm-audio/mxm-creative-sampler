@@ -7,8 +7,7 @@ Parent: [`../../AGENTS.md`](../../AGENTS.md)
 Framework-free DSP for `mxm-creative-sampler`: immutable stereo sample assets,
 Repitch, deterministic Stretch and stochastic Grain readers, source-domain Character, a bounded
 press ledger with Poly/Mono/Legato and glide, note expression, filter, envelopes and exact idle.
-Product plan: `plans/plan-mxm-creative-sampler.md` (in the private archive). Workflow
-evidence: `research:interfaces/creative-sampler-workflows.md`.
+Workflow evidence: `research:interfaces/creative-sampler-workflows.md`.
 
 This is an original design, not a machine copy. Every constant is chosen for this implementation
 and remains provisional until the playable listening gate.

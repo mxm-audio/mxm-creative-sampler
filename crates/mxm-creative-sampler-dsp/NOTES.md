@@ -32,8 +32,7 @@ examples. AGENTS.md is the contract; this file is the reference it links to.
 
 ## Modulation is routed, and this crate declares what the instrument can route
 
-`src/routing.rs` is the instrument's own half of
-`plans/plan-modulation-routing.md` (in the private archive): a **source list**, a
+`src/routing.rs` is the instrument's own half of the modulation routing: a **source list**, a
 **target list**, each target's **full scale per route**, and the routes the init patch wires.
 The shared machinery is [`mxm-modulation`](https://github.com/mxm-audio/mxm-kit/blob/main/crates/mxm-modulation/AGENTS.md), which this crate takes as
 one of its **two dependencies** — the routing half only, zero-dependency and MSRV 1.87 like the other,
@@ -387,8 +386,7 @@ returning the other operand instead of asserting. The bounds that are provably o
 
 ## A loop is the half-open span from Loop start to one frame past Loop end
 
-**Loop end names the loop's last frame, as a WAV loop does** (owner, D1, 2026-09-14;
-`plans/plan-sampler-wav-loop-import.md` §1.1, in the private archive). The loop
+**Loop end names the loop's last frame, as a WAV loop does** (owner, D1, 2026-09-14). The loop
 occupies `Loop start, Loop end + 1)`, and its period is `P = Loop end + 1 − Loop start`, fractional
 when the points are. `Region::loop_span`, `loop_limit` and `wrap_loop` compute it in one place, and
 every wrap reads them:
@@ -451,8 +449,7 @@ and widening equal points again makes the one-frame loop (1 000, 1 001).
 
 ## A forward loop's seam is a property of the frames read
 
-**The loop crossfade is built under the kernel, not beside the readers**
-(`plans/plan-sampler-loop-crossfade.md`, in the private archive). In a forward
+**The loop crossfade is built under the kernel, not beside the readers.** In a forward
 loop with a fade, every fetch — the sixteen taps, Character's hold path, Stretch's alignment search —
 reads a **virtual loop signal**: the recording over the effective loop, each frame inside the fade
 blended with the frame exactly one loop period away, and the whole extended periodically across the

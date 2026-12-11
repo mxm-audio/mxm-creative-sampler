@@ -6,8 +6,7 @@ Parent: [`../AGENTS.md`](../AGENTS.md)
 
 The `mxm-creative-sampler` CLAP instrument: identity, host parameters/events/state, audio-file preparation,
 lock-free immutable-asset publication, telemetry and MXM editor around
-`crates/mxm-creative-sampler-dsp`. Product plan:
-`plans/plan-mxm-creative-sampler.md` (in the private archive). UI brief:
+`crates/mxm-creative-sampler-dsp`. UI brief:
 [`../../docs/briefs/mxm-creative-sampler.md`](../../docs/briefs/mxm-creative-sampler.md).
 
 This is an original small-sample sound-design instrument, not a hardware copy, workstation,

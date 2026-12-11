@@ -40,8 +40,7 @@ depend on the original file or its format.
 **Playable pre-listening slice, complete enough to judge.** Host state and user presets embed A/B
 audio; factory recipes and Init preserve it, and new audio is never heard through the patch it
 replaces. Parameter IDs, reader constants and mappings are provisional and wait on the owner
-listening gate in
-`plans/plan-mxm-creative-sampler.md` (in the private archive). **Nudge and the
+listening gate. **Nudge and the
 macro rail were removed** on the owner's ruling — a sequencer and a DAW both do that better — and the
 **modulation routing and the second LFO are built**, so the instrument no longer has fixed
 destinations to apologise for. Direct recording,
