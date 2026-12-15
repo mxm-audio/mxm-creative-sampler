@@ -7,7 +7,7 @@ use crate::{EditorTask, MxmCreativeSampler};
 use egui::Ui;
 use mxm_creative_sampler_dsp::Sample;
 use mxm_creative_sampler_state::import;
-use mxm_ui::space::SPACE_5;
+use mxm_ui::space::GUTTER;
 use mxm_ui::theme::Tokens;
 use nice_plug::context::gui::GuiContext;
 use nice_plug::prelude::*;
@@ -17,8 +17,8 @@ use std::sync::Arc;
 
 /// The size the editor **opens** at — **derived, not chosen**: the quarter-4K budget hugged around
 /// every page, which `tests::the_opening_size_is_the_budget_hugged` holds.
-const REFERENCE: (u32, u32) = (1780, 1077);
-pub(crate) const MINIMUM: (u32, u32) = (520, 420);
+const REFERENCE: (u32, u32) = (1908, 925);
+pub(crate) const MINIMUM: (u32, u32) = (538, 420);
 const WAVEFORM_POINTS: usize = 640;
 
 pub type MxmCreativeSamplerEditor = mxm_editor::Editor<MxmCreativeSamplerApp>;
@@ -321,7 +321,7 @@ pub fn panel(
         .frame(
             egui::Frame::new()
                 .fill(tokens.canvas)
-                .inner_margin(egui::Margin::same(SPACE_5 as i8)),
+                .inner_margin(egui::Margin::same(GUTTER as i8)),
         )
         .show(ui, |ui| {
             if *view == mxm_ui::paging::PARAMETERS {
