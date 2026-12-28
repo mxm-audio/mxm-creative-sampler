@@ -15,6 +15,11 @@ use mxm_rng::{SplitMix64, map};
 
 pub const MAX_VOICES: usize = 8;
 
+/// How long a fading end takes where the engine chooses it: a steal into a tail slot
+/// ([`Engine::with_tails`]), and a one-shot whose reads have finished. Short enough to read as the
+/// note's end, long enough not to click.
+pub const STEAL_FADE_S: f32 = 0.005;
+
 /// How many grains may sound at once **across the whole instrument**.
 ///
 /// A shared budget, not a per-voice allowance. It was `GRAINS_PER_LAYER = 16` held in a fixed array
@@ -1003,6 +1008,17 @@ struct Voice {
     expression_pan: f32,
     /// Remaining glide, in semitones, added to this voice's pitch and decaying to zero.
     glide: f32,
+    /// **Started by [`Engine::note_on_one_shot`]**, and kept for the note's life whatever the
+    /// parameters do after: no note-off reaches it, and it is retired when its reads have finished
+    /// or its envelope rests at zero in Sustain.
+    one_shot: bool,
+    /// The gain of a fading end, from one down to zero, applied after everything else.
+    fade: f32,
+    /// How far [`Voice::fade`] falls each sample. **Zero is no fade**, which is every voice MXM
+    /// Creative Sampler itself plays.
+    fade_step: f32,
+    /// The engine's sample clock when this note started, for [`Engine::oldest_age`].
+    started: u64,
 }
 
 impl Default for Voice {
@@ -1023,6 +1039,10 @@ impl Default for Voice {
             expression_gain: 1.0,
             expression_pan: 0.0,
             glide: 0.0,
+            one_shot: false,
+            fade: 1.0,
+            fade_step: 0.0,
+            started: 0,
         }
     }
 }
@@ -1058,6 +1078,80 @@ impl Voice {
         let seed =
             born.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ ((key as u64) << 17) ^ 0xa5a5_5a5a_c3c3_3c3c;
         standard::random(SplitMix64::new(seed).unit_f32())
+    }
+
+    /// Starts a fading end over `seconds`, or speeds up one already running. The voice counts as
+    /// released from here, so no note-off, fall-back or steal picks it again.
+    fn begin_fade(&mut self, seconds: f32, sample_rate: f32) {
+        let step = 1.0 / (finite_or(seconds, STEAL_FADE_S).max(1.0e-4) * sample_rate).max(1.0);
+        if step > self.fade_step {
+            self.fade_step = step;
+        }
+        self.released = true;
+    }
+
+    /// Ends the voice: what its envelope reaching Idle does.
+    fn finish(&mut self) {
+        self.active = false;
+        self.released = false;
+        self.layers = std::array::from_fn(|_| LayerVoice::default());
+        self.filters = [Svf::default(); 2];
+        self.glide = 0.0;
+        self.one_shot = false;
+        self.fade = 1.0;
+        self.fade_step = 0.0;
+        // **The voice frame ceases with the voice** — §4.1's rule, and what stops a voice
+        // starting on this slot from reading the dead voice's latched key or velocity.
+        self.graph.reset();
+    }
+
+    /// Whether every loaded layer's read has finished: past its region's end, with the last of its
+    /// output out. Stretch's last windows close after the travel passes the end, so it has finished
+    /// only once both heads have faded. Grain never finishes.
+    fn reads_finished(&self, samples: [Option<&Sample>; 2]) -> bool {
+        let mut any = false;
+        for (index, sample) in samples.iter().enumerate() {
+            if sample.is_none() {
+                continue;
+            }
+            any = true;
+            let layer = &self.layers[index];
+            let finished = layer.ended
+                && match layer.reader {
+                    Reader::Repitch => true,
+                    Reader::Stretch => layer.ola.iter().all(|head| head.phase >= 1.0),
+                    Reader::Grain => false,
+                };
+            if !finished {
+                return false;
+            }
+        }
+        any
+    }
+
+    /// The gain that fades a Repitch read out over the last `fade` output samples before its
+    /// region ends, in either direction; one elsewhere.
+    fn end_gain(
+        &self,
+        index: usize,
+        sample: &Sample,
+        params: &LayerParams,
+        fade: f32,
+        host_rate: f32,
+    ) -> f32 {
+        let state = &self.layers[index];
+        if state.ended {
+            return 0.0;
+        }
+        let region = Region::looped(sample, params);
+        let left = if state.direction > 0.0 {
+            region.end - state.position
+        } else {
+            state.position - region.start
+        };
+        let ratio = (self.pitch_ratio(params) * sample.sample_rate() / host_rate).abs();
+        let remaining = left.max(0.0) / ratio.max(1.0e-6);
+        finite_or(remaining / fade, 1.0).clamp(0.0, 1.0)
     }
 
     /// The pitch this voice is sounding right now, in MIDI semitones, glide included.
@@ -1153,6 +1247,7 @@ impl Voice {
         routing: &routing::Routing,
         globals: &[f32; 2],
         performance: &Performance,
+        end_fade: f32,
     ) -> Stereo {
         if !self.active {
             return Stereo::default();
@@ -1161,14 +1256,7 @@ impl Voice {
         // all, and so the filter can be modulated by this sample's envelope rather than the last.
         let envelope = self.envelope.next(params, sample_rate);
         if self.envelope.stage == EnvelopeStage::Idle {
-            self.active = false;
-            self.released = false;
-            self.layers = std::array::from_fn(|_| LayerVoice::default());
-            self.filters = [Svf::default(); 2];
-            self.glide = 0.0;
-            // **The voice frame ceases with the voice** — §4.1's rule, and what stops a voice
-            // starting on this slot from reading the dead voice's latched key or velocity.
-            self.graph.reset();
+            self.finish();
             return Stereo::default();
         }
         self.advance_glide(params, sample_rate);
@@ -1292,6 +1380,10 @@ impl Voice {
                 self.reset_layer(index, sample, lp, sample_rate);
             }
             rendered[index] = self.render_layer(index, sample, lp, character, sample_rate, share);
+            if end_fade > 0.0 && lp.reader == Reader::Repitch && lp.loop_mode == LoopMode::Off {
+                let gain = self.end_gain(index, sample, lp, end_fade, sample_rate);
+                rendered[index] = rendered[index].gain(gain);
+            }
             // **The audio source is tapped here — before this layer's level and pan — but it is
             // not published here.** A modulation route whose depth changed because the player
             // rebalanced the mix would be a defect, and the converter below is a deliberate
@@ -1339,7 +1431,53 @@ impl Voice {
             * velocity_gain
             * finite_or(self.expression_gain, 1.0).clamp(0.0, 4.0)
             * params.master.clamp(0.0, 2.0);
-        pan(filtered.gain(gain), finite_or(self.expression_pan, 0.0))
+        let out = pan(filtered.gain(gain), finite_or(self.expression_pan, 0.0));
+        // **One test for everything MXM Creative Sampler never plays**, so its voices pay one branch.
+        if self.one_shot || self.fade_step > 0.0 {
+            return self.end_of_sample(out, samples, params, sample_rate);
+        }
+        out
+    }
+
+    /// What a one-shot or a fading voice does after its sample is rendered: a one-shot resting at
+    /// zero in Sustain ends, one that can no longer end by itself is released, one whose reads have
+    /// finished starts a short fade; and a fade runs on, ending the voice when it reaches zero.
+    #[cold]
+    fn end_of_sample(
+        &mut self,
+        out: Stereo,
+        samples: [Option<&Sample>; 2],
+        params: &Params,
+        sample_rate: f32,
+    ) -> Stereo {
+        if self.one_shot && !self.released {
+            if self.envelope.stage == EnvelopeStage::Sustain && self.envelope.level <= 0.0 {
+                // No note-off will come to release it; its output is already silence.
+                self.finish();
+                return Stereo::default();
+            }
+            if (0..2)
+                .any(|index| samples[index].is_some() && !reads_can_finish(&params.layers[index]))
+                && params.sustain > 0.0
+            {
+                // **Its settings changed under it so that it can no longer end by itself**: it
+                // plays on as a released note rather than hold a voice for ever.
+                self.released = true;
+                self.envelope.release();
+            } else if self.reads_finished(samples) {
+                // The reads are out; a short fade takes what the filter and converter still hold.
+                self.begin_fade(STEAL_FADE_S, sample_rate);
+            }
+        }
+        if self.fade_step > 0.0 {
+            let faded = out.gain(self.fade.max(0.0));
+            self.fade -= self.fade_step;
+            if self.fade <= 0.0 {
+                self.finish();
+            }
+            return faded;
+        }
+        out
     }
 
     /// The base cutoff moved by the Shape envelope and by pressure, both in octaves.
@@ -4384,8 +4522,12 @@ pub enum LfoShape {
 ///
 /// **Global and free-running**, which is what the one this replaces was, and what makes two layers
 /// drift against each other rather than restart together on every note.
+///
+/// **Public so a host running several engines ticks one pair for all of them** and hands their
+/// values to [`Engine::render_with_lfos`]: every engine then hears the same LFOs, whether or not it
+/// was rendering before. Seeded with [`LFO_SEEDS`], a pair is the pair an engine keeps itself.
 #[derive(Debug, Clone, Copy)]
-struct Lfo {
+pub struct Lfo {
     phase: f32,
     /// The value `SampleHold` is currently holding, redrawn when the phase wraps.
     held: f32,
@@ -4398,8 +4540,11 @@ struct Lfo {
     seed: u64,
 }
 
+/// The seeds of an engine's own two LFOs, in order.
+pub const LFO_SEEDS: [u64; 2] = [0x243f_6a88_85a3_08d3, 0x1319_8a2e_0370_7344];
+
 impl Lfo {
-    fn new(seed: u64) -> Self {
+    pub fn new(seed: u64) -> Self {
         let mut lfo = Self {
             phase: 0.0,
             held: 0.0,
@@ -4411,7 +4556,7 @@ impl Lfo {
     }
 
     /// This sample's value, bipolar, then advances the phase.
-    fn tick(&mut self, rate_hz: f32, shape: LfoShape, sample_rate: f32) -> f32 {
+    pub fn tick(&mut self, rate_hz: f32, shape: LfoShape, sample_rate: f32) -> f32 {
         let value = match shape {
             LfoShape::Sine => (TAU * self.phase).sin(),
             LfoShape::Triangle => 4.0 * (self.phase - (self.phase + 0.5).floor()).abs() - 1.0,
@@ -4443,7 +4588,7 @@ impl Lfo {
     /// shape produces *nothing* until the first cycle completes — a hundred seconds at the slowest
     /// rate this control offers. Drawing one at reset makes the first cycle a real value like every
     /// cycle after it, and keeps the stream deterministic because the seed is fixed.
-    fn reset(&mut self) {
+    pub fn reset(&mut self) {
         self.phase = 0.0;
         // **From the seed, not from wherever the stream had got to.** A reset must produce the same
         // instrument every time, and drawing from the live state made the first held value depend on
@@ -4581,6 +4726,25 @@ pub struct Engine {
     /// The grains this engine shares among its sounding layers: [`GRAIN_BUDGET`] unless a host
     /// running several engines caps them together ([`Engine::set_grain_budget`]).
     grain_budget: usize,
+    /// Samples rendered, so a voice's age can be compared with another engine's.
+    clock: u64,
+    /// Voices a steal has moved out of `voices` to fade, reserved by [`Engine::with_tails`].
+    /// **Empty in MXM Creative Sampler**, which steals as it always has.
+    tails: Vec<Voice>,
+    /// A fade over the last output samples before a Repitch region ends, in seconds; zero is off
+    /// ([`Engine::set_region_end_fade`]).
+    end_fade_s: f32,
+}
+
+/// Whether a read with these settings ends by itself: Repitch or Stretch, not looping, and Stretch
+/// travelling. A one-shot that cannot, and whose Sustain is above zero, would never end.
+pub fn reads_can_finish(layer: &LayerParams) -> bool {
+    layer.loop_mode == LoopMode::Off
+        && match layer.reader {
+            Reader::Repitch => true,
+            Reader::Stretch => finite_or(layer.stretch_travel, 0.0) != 0.0,
+            Reader::Grain => false,
+        }
 }
 
 impl Default for Engine {
@@ -4603,10 +4767,7 @@ impl Engine {
             voices: std::array::from_fn(|_| Voice::default()),
             chronology: 0,
             // Different seeds, so two sample-and-hold LFOs at the same rate are not one LFO.
-            lfos: [
-                Lfo::new(0x243f_6a88_85a3_08d3),
-                Lfo::new(0x1319_8a2e_0370_7344),
-            ],
+            lfos: [Lfo::new(LFO_SEEDS[0]), Lfo::new(LFO_SEEDS[1])],
             // A framework-free engine starts with no musical patch policy. The plugin supplies its
             // compiled Init topology before rendering, just as it supplies every later edit.
             topology: routing::Routing::new(),
@@ -4614,7 +4775,25 @@ impl Engine {
             ledger: Ledger::default(),
             mode: VoiceMode::Poly,
             grain_budget: GRAIN_BUDGET,
+            clock: 0,
+            tails: Vec::new(),
+            end_fade_s: 0.0,
         }
+    }
+
+    /// An engine whose steals fade: the voice a note takes the slot of moves into one of `tails`
+    /// slots and fades out over [`STEAL_FADE_S`] while the new note starts. The slots are made
+    /// here, never while rendering; when every one is busy, the one nearest its end is cut.
+    pub fn with_tails(sample_rate: f32, tails: usize) -> Self {
+        let mut engine = Self::new(sample_rate);
+        engine.tails = (0..tails).map(|_| Voice::default()).collect();
+        engine
+    }
+
+    /// Fades a Repitch read that does not loop over its last `seconds` before the region ends, so
+    /// a region cut in the middle of a sound ends without a click. Zero, the default, is off.
+    pub fn set_region_end_fade(&mut self, seconds: f32) {
+        self.end_fade_s = finite_or(seconds, 0.0).clamp(0.0, 1.0);
     }
 
     /// The grains this engine shares among its sounding layers, from one up to [`GRAIN_BUDGET`]: a
@@ -4681,8 +4860,27 @@ impl Engine {
             self.mono_note_on(note, samples, params);
             return;
         }
-        let slot = self
-            .voices
+        let slot = self.poly_slot();
+        self.start_voice(slot, note);
+        self.reset_layers(slot, samples, params);
+    }
+
+    /// Starts a note that ends by itself: no note-off reaches it, and it is retired when its reads
+    /// have finished or its envelope rests at zero in Sustain. It takes a voice as a Poly note
+    /// does, whatever the voice mode, and leaves the press ledger alone, so no Mono or Legato
+    /// phrase on this engine ever falls back onto it. A one-shot whose settings change so that it
+    /// can no longer end by itself is released.
+    pub fn note_on_one_shot(&mut self, note: Note, samples: [Option<&Sample>; 2], params: &Params) {
+        self.chronology = self.chronology.wrapping_add(1);
+        let slot = self.poly_slot();
+        self.start_voice(slot, note);
+        self.voices[slot].one_shot = true;
+        self.reset_layers(slot, samples, params);
+    }
+
+    /// The slot a Poly note takes: a free one, else the quietest released, else the oldest.
+    fn poly_slot(&self) -> usize {
+        self.voices
             .iter()
             .position(|voice| !voice.active)
             .or_else(|| {
@@ -4700,9 +4898,29 @@ impl Engine {
                     .min_by_key(|(_, voice)| voice.born)
                     .map(|(index, _)| index)
                     .unwrap_or(0)
+            })
+    }
+
+    /// Moves a sounding voice out of `slot` into a tail slot, to fade there, when the engine has
+    /// tail slots. Without them the slot's voice is simply replaced, as it always was.
+    fn hand_to_tail(&mut self, slot: usize) {
+        if self.tails.is_empty() || !self.voices[slot].active {
+            return;
+        }
+        let tail = self
+            .tails
+            .iter()
+            .position(|voice| !voice.active)
+            .unwrap_or_else(|| {
+                self.tails
+                    .iter()
+                    .enumerate()
+                    .min_by(|(_, a), (_, b)| a.fade.total_cmp(&b.fade))
+                    .map(|(index, _)| index)
+                    .unwrap_or(0)
             });
-        self.start_voice(slot, note);
-        self.reset_layers(slot, samples, params);
+        std::mem::swap(&mut self.voices[slot], &mut self.tails[tail]);
+        self.tails[tail].begin_fade(STEAL_FADE_S, self.sample_rate);
     }
 
     /// Starts a voice in a slot and gives it everything a *new note* is owed.
@@ -4712,7 +4930,9 @@ impl Engine {
     /// its channel's retained pressure — so a mono patch played while leaning on the keyboard got no
     /// pressure at all until the next message.
     fn start_voice(&mut self, slot: usize, note: Note) {
+        self.hand_to_tail(slot);
         self.voices[slot].start(note, self.chronology);
+        self.voices[slot].started = self.clock;
         self.voices[slot].pressure =
             self.performance.pressure[(note.channel as usize).min(MIDI_CHANNELS - 1)];
         self.voices[slot].random = Voice::random_for(self.chronology, note.key);
@@ -4749,7 +4969,7 @@ impl Engine {
         let sounding = self
             .voices
             .iter()
-            .position(|voice| voice.active && !voice.released);
+            .position(|voice| voice.active && !voice.released && !voice.one_shot);
         let Some(slot) = sounding else {
             // Nothing is held: the first press of a phrase starts from silence in both modes, and
             // there is no previous pitch to glide from.
@@ -4769,6 +4989,7 @@ impl Engine {
         let overlapping = params.voice_mode == VoiceMode::Legato;
         voice.note = note;
         voice.born = self.chronology;
+        voice.started = self.clock;
         voice.released = false;
         // Mono fallback carries the sounding press's expression onto the note that replaces it;
         // dropping it would make a held controller position vanish mid-phrase. **A note arriving on
@@ -4823,7 +5044,7 @@ impl Engine {
     /// voice playing rather than a chord that no further press can reach.
     fn silence_other_voices(&mut self, keep: usize) {
         for (index, voice) in self.voices.iter_mut().enumerate() {
-            if index != keep && voice.active && !voice.released {
+            if index != keep && voice.active && !voice.released && !voice.one_shot {
                 voice.released = true;
                 voice.envelope.release();
             }
@@ -4840,9 +5061,9 @@ impl Engine {
             return;
         }
         let match_index = if let Some(id) = id {
-            self.voices
-                .iter()
-                .position(|voice| voice.active && !voice.released && voice.note.id == Some(id))
+            self.voices.iter().position(|voice| {
+                voice.active && !voice.released && !voice.one_shot && voice.note.id == Some(id)
+            })
         } else {
             self.voices
                 .iter()
@@ -4850,6 +5071,7 @@ impl Engine {
                 .filter(|(_, voice)| {
                     voice.active
                         && !voice.released
+                        && !voice.one_shot
                         && voice.note.id.is_none()
                         && voice.note.channel == channel
                         && voice.note.key == key
@@ -4871,6 +5093,7 @@ impl Engine {
         self.voices.iter().position(|voice| {
             voice.active
                 && !voice.released
+                && !voice.one_shot
                 && match (id, voice.note.id) {
                     (Some(id), Some(voice_id)) => id == voice_id,
                     (None, None) => voice.note.channel == channel && voice.note.key == key,
@@ -5039,7 +5262,7 @@ impl Engine {
 
     pub fn choke(&mut self, id: Option<u32>, channel: u8, key: u8) {
         self.ledger.remove(id, channel, key);
-        for voice in &mut self.voices {
+        for voice in self.voices.iter_mut().chain(self.tails.iter_mut()) {
             let matches = if let Some(id) = id {
                 voice.note.id == Some(id)
             } else {
@@ -5141,6 +5364,9 @@ impl Engine {
 
     pub fn panic(&mut self) {
         self.voices = std::array::from_fn(|_| Voice::default());
+        for tail in &mut self.tails {
+            *tail = Voice::default();
+        }
         for lfo in &mut self.lfos {
             lfo.reset();
         }
@@ -5159,7 +5385,6 @@ impl Engine {
     /// compacted list — was built into a fresh `Params` every sample by the caller and copied again
     /// here. Both copies are gone, and the signature is the one every caller already had.
     pub fn render(&mut self, samples: [Option<&Sample>; 2], params: &Params) -> Stereo {
-        self.mode = params.voice_mode;
         // **Topology once, not once per voice, and only when it has actually changed.** It comes
         // from parameters, so all eight voices share one answer; rebuilding per voice would be
         // eight times the work for the same list. `Routing::compact` is what the plugin owes after
@@ -5177,6 +5402,21 @@ impl Engine {
             self.lfos[0].tick(params.lfo_rate_hz, params.lfo_shape, self.sample_rate),
             self.lfos[1].tick(params.lfo2_rate_hz, params.lfo2_shape, self.sample_rate),
         ];
+        self.render_with_lfos(samples, params, globals)
+    }
+
+    /// One sample, with the two LFOs' values given rather than ticked here: what [`Engine::render`]
+    /// does after ticking its own. A host running several engines ticks one pair of [`Lfo`]s for
+    /// all of them, so every engine hears the same LFOs; this engine's own then stand still.
+    #[inline]
+    pub fn render_with_lfos(
+        &mut self,
+        samples: [Option<&Sample>; 2],
+        params: &Params,
+        globals: [f32; 2],
+    ) -> Stereo {
+        self.mode = params.voice_mode;
+        self.clock = self.clock.wrapping_add(1);
         let modulated = *params;
         // Character resolves once per rendered sample rather than once per grain.
         let character = ResolvedCharacter::new(modulated.character);
@@ -5186,9 +5426,16 @@ impl Engine {
         // to get unconditionally. A voice that is releasing still owns its grains, so it still
         // counts — `active_voices` includes tailing voices, which is what this needs.
         let layers_loaded = samples.iter().filter(|s| s.is_some()).count().max(1);
-        let share = self.grain_budget / (self.active_voices() * layers_loaded).max(1);
+        let tailing = if self.tails.is_empty() {
+            0
+        } else {
+            self.tails.iter().filter(|voice| voice.active).count()
+        };
+        let share = self.grain_budget / ((self.active_voices() + tailing) * layers_loaded).max(1);
         let share = share.min(MAX_GRAINS_PER_LAYER);
+        let end_fade = self.end_fade_s * self.sample_rate;
         let mut output = Stereo::default();
+        // Two loops rather than one chained walk: the voices' own is the walk it always was.
         for voice in &mut self.voices {
             output = output.add(voice.render(
                 samples,
@@ -5199,6 +5446,20 @@ impl Engine {
                 &self.topology,
                 &globals,
                 &self.performance,
+                end_fade,
+            ));
+        }
+        for voice in &mut self.tails {
+            output = output.add(voice.render(
+                samples,
+                &modulated,
+                &character,
+                self.sample_rate,
+                share,
+                &self.topology,
+                &globals,
+                &self.performance,
+                end_fade,
             ));
         }
         Stereo {
@@ -5214,7 +5475,12 @@ impl Engine {
             .any(|voice| voice.active && !voice.released)
         {
             Activity::Live
-        } else if self.voices.iter().any(|voice| voice.active) {
+        } else if self
+            .voices
+            .iter()
+            .chain(self.tails.iter())
+            .any(|voice| voice.active)
+        {
             Activity::Tailing
         } else {
             Activity::Inert
@@ -5294,6 +5560,70 @@ impl Engine {
 
     pub fn active_voices(&self) -> usize {
         self.voices.iter().filter(|voice| voice.active).count()
+    }
+
+    /// The voices sounding and not fading out: what a host counts against a voice cap of its own.
+    pub fn sounding_voices(&self) -> usize {
+        self.voices
+            .iter()
+            .filter(|voice| voice.active && voice.fade_step == 0.0)
+            .count()
+    }
+
+    /// How many samples ago the oldest voice sounding and not fading out started. Engines that
+    /// render every sample while they sound count alike, so a host steals across them by it.
+    pub fn oldest_age(&self) -> Option<u64> {
+        self.voices
+            .iter()
+            .filter(|voice| voice.active && voice.fade_step == 0.0)
+            .map(|voice| self.clock.wrapping_sub(voice.started))
+            .max()
+    }
+
+    /// Ends every voice, the tail slots' too, with a fade over `seconds` rather than at once, and
+    /// forgets every press, so no later phrase falls back onto a note that was ended. A choke, a
+    /// pad's Mono re-hit and a new phrase on a pad end their notes this way.
+    pub fn fade_all(&mut self, seconds: f32) {
+        self.ledger.clear();
+        let rate = self.sample_rate;
+        for voice in self.voices.iter_mut().chain(self.tails.iter_mut()) {
+            if voice.active {
+                voice.begin_fade(seconds, rate);
+            }
+        }
+    }
+
+    /// Ends the oldest voice sounding and not fading out with a fade over `seconds`, for a host's
+    /// own voice cap. Its press leaves the ledger. Returns whether there was one.
+    pub fn fade_oldest(&mut self, seconds: f32) -> bool {
+        let oldest = self
+            .voices
+            .iter()
+            .enumerate()
+            .filter(|(_, voice)| voice.active && voice.fade_step == 0.0)
+            .min_by_key(|(_, voice)| voice.started)
+            .map(|(index, _)| index);
+        let Some(slot) = oldest else {
+            return false;
+        };
+        let note = self.voices[slot].note;
+        if !self.voices[slot].one_shot {
+            self.ledger.remove(note.id, note.channel, note.key);
+        }
+        self.voices[slot].begin_fade(seconds, self.sample_rate);
+        true
+    }
+
+    /// Releases every held note with no Mono or Legato fall-back, and forgets every press: All
+    /// notes off. One-shots, which no note-off reaches, ring on.
+    pub fn release_all(&mut self) {
+        self.ledger.clear();
+        for voice in &mut self.voices {
+            if voice.active && !voice.released && !voice.one_shot {
+                voice.released = true;
+                voice.envelope.release();
+            }
+        }
     }
 
     /// The pitch the newest sounding voice is playing, in MIDI semitones: its key, its tuning (the
@@ -6593,6 +6923,345 @@ mod tests {
         engine.note_on(Note::midi(64, 1.0), [Some(&sample), None], &params);
         engine.panic();
         assert_eq!(engine.activity(), Activity::Inert);
+    }
+
+    // ================= For hosts that run many engines =================
+    //
+    // MXM Pad Sampler plays a pad's every layer through an engine of its own. These hold what it
+    // needs and MXM Creative Sampler never uses: none of them is reached by `render`, `note_on`,
+    // `note_off`, `choke` or `panic` on an engine made by `Engine::new`.
+
+    /// The largest jump between consecutive output samples, left channel.
+    fn largest_jump(out: &[Stereo]) -> f32 {
+        out.windows(2)
+            .map(|pair| (pair[1].left - pair[0].left).abs())
+            .fold(0.0, f32::max)
+    }
+
+    fn run(engine: &mut Engine, sample: &Sample, params: &Params, frames: usize) -> Vec<Stereo> {
+        (0..frames)
+            .map(|_| engine.render([Some(sample), None], params))
+            .collect()
+    }
+
+    /// **A pair of LFOs seeded alike and handed in is the engine's own**, bit for bit: what lets a
+    /// host tick one pair for many engines.
+    #[test]
+    fn lfos_handed_in_from_a_pair_seeded_alike_render_what_the_engines_own_do() {
+        let sample = tone(48_000);
+        let params = Params {
+            lfo_rate_hz: 5.0,
+            lfo2_rate_hz: 3.0,
+            lfo2_shape: LfoShape::SampleHold,
+            ..Params::default()
+        };
+        let routing = {
+            let mut r = only(routing::target::CUTOFF, routing::source::LFO1, 0.5);
+            r.present[routing::target::PITCH][routing::source::LFO2] = true;
+            r.amounts[routing::target::PITCH][routing::source::LFO2] = 0.2;
+            r.compact();
+            r
+        };
+        let params = Params {
+            filter_mode: FilterMode::LowPass,
+            cutoff_hz: 2_000.0,
+            ..params
+        };
+        let mut own = Engine::default();
+        let mut given = Engine::default();
+        for engine in [&mut own, &mut given] {
+            engine.set_topology(&routing);
+            engine.set_amounts(&routing);
+            engine.note_on(Note::midi(60, 0.8), [Some(&sample), None], &params);
+        }
+        let mut lfos = [Lfo::new(LFO_SEEDS[0]), Lfo::new(LFO_SEEDS[1])];
+        for _ in 0..24_000 {
+            let a = own.render([Some(&sample), None], &params);
+            let values = [
+                lfos[0].tick(params.lfo_rate_hz, params.lfo_shape, 48_000.0),
+                lfos[1].tick(params.lfo2_rate_hz, params.lfo2_shape, 48_000.0),
+            ];
+            let b = given.render_with_lfos([Some(&sample), None], &params, values);
+            assert_eq!(a.left.to_bits(), b.left.to_bits());
+            assert_eq!(a.right.to_bits(), b.right.to_bits());
+        }
+    }
+
+    /// **A fading end is smooth and ends the voice**, the tail slots' too, and forgets the presses.
+    #[test]
+    fn a_fading_end_is_smooth_and_leaves_the_engine_inert() {
+        let sample = tone(48_000);
+        let params = Params {
+            sustain: 1.0,
+            ..Params::default()
+        };
+        let mut engine = engine_without_routes();
+        engine.note_on(Note::midi(60, 1.0), [Some(&sample), None], &params);
+        let before = run(&mut engine, &sample, &params, 2_000);
+        let steady = largest_jump(&before[1_000..]);
+        engine.fade_all(STEAL_FADE_S);
+        assert_eq!(engine.sounding_voices(), 0, "a fading voice is not counted");
+        let fade = run(&mut engine, &sample, &params, 400);
+        assert!(largest_jump(&fade) <= steady * 1.01, "the fade jumped");
+        assert_eq!(engine.activity(), Activity::Inert);
+        // No press is left to fall back onto.
+        let mono = Params {
+            voice_mode: VoiceMode::Mono,
+            ..params
+        };
+        engine.note_on(Note::midi(60, 1.0), [Some(&sample), None], &mono);
+        engine.note_on(Note::midi(64, 1.0), [Some(&sample), None], &mono);
+        engine.fade_all(STEAL_FADE_S);
+        run(&mut engine, &sample, &mono, 400);
+        engine.note_on(Note::midi(67, 1.0), [Some(&sample), None], &mono);
+        engine.note_off(None, 0, 67);
+        assert_eq!(
+            engine.activity(),
+            Activity::Tailing,
+            "it fell back onto a faded press"
+        );
+    }
+
+    /// **A ninth note steals into a tail slot**: the stolen voice fades while the new one starts,
+    /// where an engine without tail slots cuts it.
+    #[test]
+    fn a_steal_into_a_tail_slot_fades_where_a_plain_steal_cuts() {
+        let sample = tone(96_000);
+        let params = Params {
+            sustain: 1.0,
+            attack_s: 0.02,
+            ..Params::default()
+        };
+        let jump = |tails: usize| {
+            let mut engine = Engine::with_tails(48_000.0, tails);
+            engine.set_topology(&routing::Routing::new());
+            for (index, key) in [48u8, 50, 52, 53, 55, 57, 59, 60].into_iter().enumerate() {
+                engine.note_on(Note::midi(key, 1.0), [Some(&sample), None], &params);
+                run(&mut engine, &sample, &params, 50 + index);
+            }
+            run(&mut engine, &sample, &params, 2_000);
+            assert_eq!(engine.oldest_age(), Some(2_000 + (50..58).sum::<u64>()));
+            let before = run(&mut engine, &sample, &params, 200);
+            engine.note_on(Note::midi(62, 1.0), [Some(&sample), None], &params);
+            let after = run(&mut engine, &sample, &params, 200);
+            let mut all = before;
+            all.extend(after);
+            largest_jump(&all[190..210])
+        };
+        let (cut, faded) = (jump(0), jump(2));
+        assert!(
+            faded < cut * 0.5,
+            "the tail slot did not soften the steal: {faded} vs {cut}"
+        );
+    }
+
+    /// **The oldest fades for a host's own voice cap**, and a fading voice is never picked twice.
+    #[test]
+    fn fade_oldest_takes_each_voice_once_in_the_order_they_started() {
+        let sample = tone(48_000);
+        let params = Params {
+            sustain: 1.0,
+            ..Params::default()
+        };
+        let mut engine = engine_without_routes();
+        for key in [60u8, 64, 67] {
+            engine.note_on(Note::midi(key, 1.0), [Some(&sample), None], &params);
+            run(&mut engine, &sample, &params, 10);
+        }
+        assert_eq!(engine.sounding_voices(), 3);
+        assert!(engine.fade_oldest(STEAL_FADE_S));
+        assert_eq!(engine.sounding_voices(), 2);
+        assert_eq!(engine.oldest_age(), Some(20));
+        assert!(engine.fade_oldest(STEAL_FADE_S));
+        assert!(engine.fade_oldest(STEAL_FADE_S));
+        assert!(!engine.fade_oldest(STEAL_FADE_S));
+        run(&mut engine, &sample, &params, 400);
+        assert_eq!(engine.activity(), Activity::Inert);
+    }
+
+    /// **A one-shot ends when its read has**, in Repitch and in Stretch, with no note-off; a held
+    /// note on the same settings is still sounding.
+    #[test]
+    fn a_one_shot_retires_once_its_read_has_finished() {
+        let sample = tone(4_800);
+        for reader in [Reader::Repitch, Reader::Stretch] {
+            let mut params = Params {
+                sustain: 1.0,
+                ..Params::default()
+            };
+            params.layers[0].reader = reader;
+            let mut held = engine_without_routes();
+            let mut shot = engine_without_routes();
+            held.note_on(Note::midi(60, 1.0), [Some(&sample), None], &params);
+            shot.note_on_one_shot(Note::midi(60, 1.0), [Some(&sample), None], &params);
+            let out = run(&mut shot, &sample, &params, 4_700);
+            assert!(
+                out[4_000].left.abs() > 0.0,
+                "{reader:?} went quiet before its end"
+            );
+            run(&mut held, &sample, &params, 12_000);
+            run(&mut shot, &sample, &params, 7_300);
+            assert_eq!(held.activity(), Activity::Live, "{reader:?}");
+            assert_eq!(
+                shot.activity(),
+                Activity::Inert,
+                "{reader:?} one-shot still sounding"
+            );
+        }
+    }
+
+    /// **Stretch's last windows are heard out**: a one-shot does not end when the travel passes
+    /// the region's end, only once both heads have faded.
+    #[test]
+    fn a_stretch_one_shot_waits_for_its_last_windows() {
+        let sample = tone(9_600);
+        let mut params = Params {
+            sustain: 1.0,
+            ..Params::default()
+        };
+        params.layers[0].reader = Reader::Stretch;
+        let mut engine = engine_without_routes();
+        engine.note_on_one_shot(Note::midi(60, 1.0), [Some(&sample), None], &params);
+        let out = run(&mut engine, &sample, &params, 9_600 + 1_000);
+        assert_eq!(engine.activity(), Activity::Live);
+        assert!(
+            out[9_600 + 500].left.abs() > 0.0,
+            "a closing window was cut"
+        );
+        run(&mut engine, &sample, &params, 4_800);
+        assert_eq!(engine.activity(), Activity::Inert);
+    }
+
+    /// **A one-shot at zero Sustain ends when its envelope rests**, whatever its reader, Grain
+    /// included, which never finishes a read.
+    #[test]
+    fn a_one_shot_at_zero_sustain_retires_when_its_envelope_rests() {
+        let sample = tone(48_000);
+        let mut params = Params {
+            sustain: 0.0,
+            decay_s: 0.05,
+            ..Params::default()
+        };
+        params.layers[0].reader = Reader::Grain;
+        let mut engine = engine_without_routes();
+        engine.note_on_one_shot(Note::midi(60, 1.0), [Some(&sample), None], &params);
+        run(&mut engine, &sample, &params, 2_400 + 240 + 10);
+        assert_eq!(engine.activity(), Activity::Inert);
+    }
+
+    /// **No note-off reaches a one-shot, and no phrase falls back onto it or takes it over.**
+    #[test]
+    fn a_one_shot_is_out_of_reach_of_note_offs_and_phrases() {
+        let sample = tone(48_000);
+        let mut params = Params {
+            sustain: 1.0,
+            release_s: 0.001,
+            ..Params::default()
+        };
+        params.layers[0].loop_mode = LoopMode::Forward;
+        let mut engine = engine_without_routes();
+        params.layers[0].loop_mode = LoopMode::Off;
+        engine.note_on_one_shot(Note::midi(60, 1.0), [Some(&sample), None], &params);
+        engine.note_off(None, 0, 60);
+        run(&mut engine, &sample, &params, 200);
+        assert_eq!(
+            engine.activity(),
+            Activity::Live,
+            "a note-off reached the one-shot"
+        );
+        let mono = Params {
+            voice_mode: VoiceMode::Legato,
+            ..params
+        };
+        engine.note_on(Note::midi(64, 1.0), [Some(&sample), None], &mono);
+        assert_eq!(
+            engine.active_voices(),
+            2,
+            "the phrase took the one-shot's voice"
+        );
+        engine.release_all();
+        run(&mut engine, &sample, &mono, 200);
+        assert_eq!(
+            engine.active_voices(),
+            1,
+            "All notes off ended the one-shot"
+        );
+        assert_eq!(engine.activity(), Activity::Live);
+    }
+
+    /// **A one-shot whose settings change so it can no longer end by itself is released.**
+    #[test]
+    fn a_one_shot_that_can_no_longer_end_is_released() {
+        let sample = tone(48_000);
+        let mut params = Params {
+            sustain: 1.0,
+            release_s: 0.01,
+            ..Params::default()
+        };
+        let mut engine = engine_without_routes();
+        engine.note_on_one_shot(Note::midi(60, 1.0), [Some(&sample), None], &params);
+        run(&mut engine, &sample, &params, 100);
+        params.layers[0].loop_mode = LoopMode::Forward;
+        run(&mut engine, &sample, &params, 1);
+        assert_eq!(engine.activity(), Activity::Tailing);
+        run(&mut engine, &sample, &params, 600);
+        assert_eq!(engine.activity(), Activity::Inert);
+        assert!(!reads_can_finish(&params.layers[0]));
+    }
+
+    /// **All notes off releases every held note with no fall-back.**
+    #[test]
+    fn release_all_releases_a_phrase_without_falling_back() {
+        let sample = tone(48_000);
+        let params = Params {
+            voice_mode: VoiceMode::Mono,
+            release_s: 0.001,
+            ..Params::default()
+        };
+        let mut engine = engine_without_routes();
+        engine.note_on(Note::midi(60, 1.0), [Some(&sample), None], &params);
+        engine.note_on(Note::midi(64, 1.0), [Some(&sample), None], &params);
+        engine.release_all();
+        assert_eq!(engine.activity(), Activity::Tailing);
+        engine.note_off(None, 0, 64);
+        run(&mut engine, &sample, &params, 200);
+        assert_eq!(engine.activity(), Activity::Inert);
+    }
+
+    /// **A region cut in the middle of a sound ends without a step** with the region-end fade, in
+    /// either direction, and with one without it.
+    #[test]
+    fn the_region_end_fade_takes_the_step_out_of_a_cut_region() {
+        let sample = tone(48_000);
+        let step_at_end = |fade_s: f32, reverse: bool| {
+            let mut params = Params {
+                sustain: 1.0,
+                ..Params::default()
+            };
+            // Both ends away from a zero crossing, so a cut steps whichever way the read goes.
+            params.layers[0].start = 5_100.0 / 47_999.0;
+            params.layers[0].end = 6_100.25 / 47_999.0;
+            params.layers[0].reverse = reverse;
+            let mut engine = engine_without_routes();
+            engine.set_region_end_fade(fade_s);
+            engine.note_on(Note::midi(67, 1.0), [Some(&sample), None], &params);
+            let out = run(&mut engine, &sample, &params, 1_200);
+            let steady = largest_jump(&out[200..400]);
+            (largest_jump(&out[400..]), steady)
+        };
+        for reverse in [false, true] {
+            let (cut, steady) = step_at_end(0.0, reverse);
+            let (faded, _) = step_at_end(0.002, reverse);
+            assert!(
+                cut > steady * 2.0,
+                "the cut region did not step, so this measures nothing"
+            );
+            // The steady window holds the tone's steepest slope only to within a few per cent.
+            assert!(
+                faded <= steady * 1.05,
+                "a step survived the fade: {faded} vs {steady}"
+            );
+        }
     }
 
     #[test]

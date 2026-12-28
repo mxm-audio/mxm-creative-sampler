@@ -161,6 +161,15 @@ here. The plugin prepares decoded files and owns publication/reclamation.
   release falls back to the newest held key and never retriggers, gliding from the pitch actually
   sounding. Glide is seconds per octave, off in Poly. `note_off` answers its press's mode.
 
+## For hosts that run many engines ([§ hosts](NOTES.md#for-hosts-that-run-many-engines))
+
+- `render_with_lfos` and `Lfo`, `with_tails`, `note_on_one_shot`, `fade_all`, `fade_oldest`,
+  `release_all`, `set_region_end_fade`, `sounding_voices` and `oldest_age` are MXM Pad Sampler's.
+  **None changes MXM Creative Sampler**: an engine that calls none renders what it did, bit for
+  bit, at the same cost; `render` is `render_with_lfos` fed by the engine's own pair.
+- A one-shot is out of reach of note-offs, phrases and `release_all`, and ends by itself; one whose
+  settings can no longer end it is released. Every end these make is faded.
+
 # Work Guidance
 
 - `Sample` is immutable while any reader can see it.
@@ -191,9 +200,8 @@ cargo run -p mxm-creative-sampler-dsp --example creative_sampler_render_demo --r
 cargo run -p mxm-creative-sampler-dsp --example measure_readers --release
 ```
 
-Linux and macOS cannot be verified on the Windows development machine. *Since the split
-(2026-10-06):* Linux and macOS are checked later, together, and CI builds and tests Windows, macOS and
-Linux when started by hand (root `AGENTS.md`, *Verification*).
+The work is verified on Linux; Windows and macOS come later, together, and CI runs when started by
+hand (the workspace's `AGENTS.md`).
 
 # Child DOX Index
 

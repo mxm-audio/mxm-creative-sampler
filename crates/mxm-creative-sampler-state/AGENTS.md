@@ -26,6 +26,8 @@ the plugin's own state in tutti projects through it. The reasoning is in [NOTES.
 - `src/routes.rs` — the route ids (`ROUTE_IDS`), names, reach and fader.
 - `src/payload.rs` — the `samples` field: `AssetPayload`, its checks, its chunked decode, `prepare`,
   the generated sources' encoding, and every fallible reservation (`reserve`, the `refusal` seam).
+  `reserve`, `reserve_text`, `quantise` and `encode_pcm` are public for a container of samples of
+  another product's own (MXM Pad Sampler's), which keeps this payload's encoding.
 - `src/import.rs` — decoding a file or its bytes (`decode_file`, `decode_bytes`), and the arrival
   (`Arrival`, `resolve`, `Arrived::writes`, `root_in_name`).
 - `src/state.rs` — `State`: the JSON and the CLAP stream, values, rows' text, `dsp_params`,

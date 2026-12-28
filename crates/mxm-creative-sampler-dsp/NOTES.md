@@ -24,6 +24,7 @@ examples. AGENTS.md is the contract; this file is the reference it links to.
 - [Voices: the budget, note ownership and stealing](#voices-the-budget-note-ownership-and-stealing)
 - [The keyboard: one ledger, three modes, and what a release means](#the-keyboard-one-ledger-three-modes-and-what-a-release-means)
 - [Routing and expression ownership](#routing-and-expression-ownership)
+- [For hosts that run many engines](#for-hosts-that-run-many-engines)
 - [Recorded pre-listening measurements](#recorded-pre-listening-measurements)
   - [Stretch, after the splice was aligned (2026-09-12, same machine, three runs)](#stretch-after-the-splice-was-aligned-2026-09-12-same-machine-three-runs)
   - [What the owner's first listening round found, and what it cost to see](#what-the-owners-first-listening-round-found-and-what-it-cost-to-see)
@@ -687,6 +688,37 @@ rather than growing.
   off in Poly.
 - `note_off` carries no parameters, so the engine remembers the mode it was last told in a press or
   a rendered sample. A release must not answer a different mode from the press it answers.
+
+## For hosts that run many engines
+
+MXM Pad Sampler plays each layer of each of its sixteen pads through an engine of its own, and needs
+from an engine what MXM Creative Sampler never asks of it (2026-12-27):
+
+- **The LFOs from outside.** A pad's engine is not rendered while it is idle, so LFOs ticked inside
+  it would stop and restart; one pair ticked by the host and handed to `render_with_lfos` is the
+  same LFO in every pad. A pair made from `LFO_SEEDS` is bit for bit the engine's own
+  (`lfos_handed_in_from_a_pair_seeded_alike_render_what_the_engines_own_do`).
+- **Ends that fade.** `choke` resets a voice at once, right for CLAP's note choke and a click for a
+  drum's. `fade_all` and `fade_oldest` end voices over a given time, and a fading voice is neither
+  counted (`sounding_voices`) nor picked again. `oldest_age` counts rendered samples, which compare
+  across engines because an engine renders every sample while it sounds.
+- **Steals that fade.** `Voice::start` clears the slot it takes, so a ninth note cut the eighth.
+  An engine made `with_tails` moves the stolen voice into a tail slot to fade over `STEAL_FADE_S`.
+  The tail slots are a `Vec` made with the engine and empty in MXM Creative Sampler.
+- **One-shots.** The envelope holds in Sustain until a note-off, and a voice outlives its region,
+  so a drum hit given no note-off would hold its voice for ever. A one-shot ends when its reads have
+  finished (Stretch only once both heads' last windows have closed) or its envelope rests at zero.
+  It never enters the press ledger, so no phrase falls back onto it.
+- **A fade before a region's end.** A Repitch region ending in the middle of a sound steps to
+  silence: a slice clicks. `set_region_end_fade` fades the read out before the end; Stretch's
+  closing windows already fade.
+
+**What it cost MXM Creative Sampler, measured** with a digest of `render`'s bits over fourteen
+cases (the three readers, the three loop modes, chords past eight voices, Mono and Legato, chokes
+and a panic), built against this crate before the change and after it: the same digest before and
+after, and 0.831 against 0.832 s over five alternated runs on one core. With the one-shot and
+fade tests spread through the voice it cost 0.4 %, which is why they are one `#[cold]` branch at
+the end of a voice's sample, and the tail slots a loop of their own.
 
 ## Routing and expression ownership
 

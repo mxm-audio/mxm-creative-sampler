@@ -28,7 +28,7 @@ pub const NOT_ENOUGH_MEMORY: &str =
 /// mxm-kit's `docs/code-review-notes.md` §1). The frame cap bounds a layer at 43.95 MiB of frames,
 /// and a cap does not make that allocation succeed: an infallible one that fails aborts the host.
 /// `what` names the buffer for the refusal tests.
-pub(crate) fn reserve<T>(
+pub fn reserve<T>(
     buffer: &mut Vec<T>,
     additional: usize,
     what: &'static str,
@@ -42,7 +42,7 @@ pub(crate) fn reserve<T>(
 }
 
 /// [`reserve`], for text.
-pub(crate) fn reserve_text(
+pub fn reserve_text(
     buffer: &mut String,
     additional: usize,
     what: &'static str,
@@ -534,7 +534,7 @@ pub fn initial_payload() -> AssetPayload {
 /// `-1..=1`, scaled by 32 767 and rounded; the first two channels kept and mono duplicated.
 ///
 /// `interleaved` is clamped where it lies. Every buffer sized here is reserved fallibly.
-pub(crate) fn quantise(
+pub fn quantise(
     interleaved: &mut [f32],
     channels: usize,
     frames: usize,
@@ -556,7 +556,7 @@ pub(crate) fn quantise(
 }
 
 /// `pcm` in the payload's base64, reserved fallibly.
-pub(crate) fn encode_pcm(pcm: &[u8]) -> Result<String, String> {
+pub fn encode_pcm(pcm: &[u8]) -> Result<String, String> {
     let mut encoded = String::new();
     let encoded_len = base64::encoded_len(pcm.len(), true).ok_or(NOT_ENOUGH_MEMORY)?;
     reserve_text(&mut encoded, encoded_len, "import encoding")?;
