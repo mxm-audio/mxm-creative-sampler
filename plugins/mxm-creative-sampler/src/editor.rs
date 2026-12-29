@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 /// The size the editor **opens** at — **derived, not chosen**: the quarter-4K budget hugged around
 /// every page, which `tests::the_opening_size_is_the_budget_hugged` holds.
-const REFERENCE: (u32, u32) = (1908, 925);
+const REFERENCE: (u32, u32) = (1908, 889);
 pub(crate) const MINIMUM: (u32, u32) = (538, 420);
 const WAVEFORM_POINTS: usize = 640;
 

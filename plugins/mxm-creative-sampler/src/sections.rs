@@ -585,6 +585,7 @@ pub(crate) enum Leaf {
     /// A control's tempo sync, the quarter note beside it.
     Picture(&'static str),
     Routes(usize),
+    ModChip(usize),
     /// The amplitude envelope, drawn.
     Envelope,
     /// The layer bar: a layer's chip and its cross, and Load.
@@ -703,25 +704,70 @@ fn switch_leaf(params: &MxmCreativeSamplerParams, switch: Switch) -> Node<Leaf> 
     )
 }
 
-/// A target's route stack, `SPACE_3` below what precedes it. **Routing belongs under the thing it
-/// affects**, never in a detached footer. A stack is a composite with a rule of its own — its floor
-/// is every route revealed — so it states its size (`stack_size`) and fills the card's width.
-fn routes_leaf(ui: &Ui, params: &MxmCreativeSamplerParams, target: usize) -> Node<Leaf> {
-    let size = mxm_modulation_params::ui::stack_size(
-        ui,
-        panel_name(target),
-        &params.routes.target(target),
-    );
-    pad(
-        SPACE_3,
-        leaf(
-            Leaf::Routes(target),
-            Kind::Custom {
-                min_width: size.x,
-                height: Height::Fixed(size.y),
-                fills: true,
-            },
-        ),
+/// Active routes for `targets` on a card: unrouted targets take zero vertical space, while the
+/// card still reserves the route row's minimum width so adding one never widens the card.
+fn with_routes(
+    ui: &Ui,
+    params: &MxmCreativeSamplerParams,
+    mut body: Vec<Node<Leaf>>,
+    targets: &[usize],
+) -> Node<Leaf> {
+    let mut first = true;
+    for &target in targets {
+        let target_routes = params.routes.target(target);
+        if target_routes
+            .iter()
+            .any(mxm_modulation_params::Route::is_present)
+        {
+            let size = mxm_modulation_params::ui::active_stack_size(
+                ui,
+                panel_name(target),
+                &target_routes,
+            );
+            let node = leaf(
+                Leaf::Routes(target),
+                Kind::Custom {
+                    min_width: size.x,
+                    height: Height::Fixed(size.y),
+                    fills: true,
+                },
+            );
+            body.push(if first { pad(SPACE_3, node) } else { node });
+            first = false;
+        }
+    }
+    let route_floor = targets
+        .iter()
+        .map(|&target| {
+            mxm_modulation_params::ui::route_min_width(
+                ui,
+                panel_name(target),
+                &params.routes.target(target),
+            )
+        })
+        .fold(0.0_f32, f32::max);
+    if route_floor > 0.0 {
+        tree::reserve(stack(body), vec![Node::Space(egui::vec2(route_floor, 0.0))])
+    } else {
+        stack(body)
+    }
+}
+
+/// The modulation target whose tucked `+` lives on knob `id`, if any.
+fn knob_target(id: &str) -> Option<usize> {
+    use mxm_creative_sampler_dsp::routing::target;
+    match id {
+        "cutoff" => Some(target::CUTOFF),
+        "ascanspeed" => Some(target::SCAN_A),
+        "bscanspeed" => Some(target::SCAN_B),
+        _ => None,
+    }
+}
+
+fn modulate_key(target: usize) -> String {
+    format!(
+        "modulate {}",
+        mxm_creative_sampler_dsp::routing::TARGET_NAMES[target].to_lowercase()
     )
 }
 
@@ -746,21 +792,42 @@ pub(crate) fn card(
 ) -> Node<Leaf> {
     use mxm_creative_sampler_dsp::routing::target;
     match index {
-        0 => stack(vec![
-            switch_leaf(params, Switch::Voices),
-            knob_row(ui, params, &["glide", "bendrange"]),
-            // **Pitch's stack, on the keyboard card.** It is the target a player reaches for from
-            // here — vibrato from an LFO, a per-note detune from Random — and it sits beside Bend
-            // range, the other control that says how far a gesture moves the pitch.
-            routes_leaf(ui, params, target::PITCH),
-        ]),
-        1 => stack(vec![
-            display(Leaf::Envelope, 0.0, ENVELOPE_HEIGHT),
-            fader_row(ui, params, &["attack", "decay", "sustain", "release"]),
-            // **Amplitude's stack, under the envelope that owns the amplifier.** This target's law
-            // is multiplicative, so a route here scales the envelope instead of adding to it.
-            routes_leaf(ui, params, target::AMPLITUDE),
-        ]),
+        0 => with_routes(
+            ui,
+            params,
+            vec![
+                switch_leaf(params, Switch::Voices),
+                knob_row(ui, params, &["glide", "bendrange"]),
+                // **Pitch's chip and active stack, on the keyboard card.** It is the target a
+                // player reaches for from here — vibrato from an LFO, a per-note detune from Random
+                // — beside Bend range, the other control that says how far a gesture moves pitch.
+                leaf(
+                    Leaf::ModChip(target::PITCH),
+                    Kind::ModChip {
+                        label: panel_name(target::PITCH).to_owned(),
+                    },
+                ),
+            ],
+            &[target::PITCH],
+        ),
+        1 => with_routes(
+            ui,
+            params,
+            vec![
+                display(Leaf::Envelope, 0.0, ENVELOPE_HEIGHT),
+                fader_row(ui, params, &["attack", "decay", "sustain", "release"]),
+                // **Amplitude's chip and active stack, under the envelope that owns the amplifier.**
+                // This target's law is multiplicative, so a route here scales the envelope instead
+                // of adding to it.
+                leaf(
+                    Leaf::ModChip(target::AMPLITUDE),
+                    Kind::ModChip {
+                        label: panel_name(target::AMPLITUDE).to_owned(),
+                    },
+                ),
+            ],
+            &[target::AMPLITUDE],
+        ),
         // **Two LFOs and nothing else**, which is what the owner asked for: a route stack belongs
         // under the control it moves, so Scan speed's stacks are on the Playback card.
         2 => stack(vec![
@@ -783,14 +850,18 @@ pub(crate) fn card(
             ),
             knob_row(ui, params, &["jitter"]),
         ]),
-        // One row: three knobs fit the card's width. **Cutoff's stack, under the filter**; what
-        // opens it besides the knob is Cutoff's tooltip (the owner, 2026-09-27: no help text on the
-        // panel).
-        _ => stack(vec![
-            switch_leaf(params, Switch::FilterMode),
-            knob_row(ui, params, &["cutoff", "resonance", "drive"]),
-            routes_leaf(ui, params, target::CUTOFF),
-        ]),
+        // One row: three knobs fit the card's width. **Cutoff's active routes, under the filter**;
+        // what opens it besides the knob is Cutoff's tooltip (the owner, 2026-09-27: no help text
+        // on the panel).
+        _ => with_routes(
+            ui,
+            params,
+            vec![
+                switch_leaf(params, Switch::FilterMode),
+                knob_row(ui, params, &["cutoff", "resonance", "drive"]),
+            ],
+            &[target::CUTOFF],
+        ),
     }
 }
 
@@ -1088,10 +1159,6 @@ fn reader_controls(
     } else {
         knob_row(ui, params, &ids(&shaping))
     }];
-    // **Scan speed's routes, under scan speed**, drawn under the same condition the knob is.
-    if travels {
-        body.push(routes_leaf(ui, params, scan_target(layer)));
-    }
     if grains {
         body.push(knob_row(
             ui,
@@ -1118,7 +1185,13 @@ fn reader_controls(
             vec![overlap_leaf(layer, longest)],
         ));
     }
-    stack(body)
+    // **Scan speed's active routes, under the reader's controls**, drawn under the same condition
+    // the knob is.
+    if travels {
+        with_routes(ui, params, body, &[scan_target(layer)])
+    } else {
+        stack(body)
+    }
 }
 
 /// A layer's overlap reading, as the tree measures it.
@@ -1234,6 +1307,21 @@ pub(crate) fn paint(
                 ),
                 None => bound.knob(ui, tokens, setter, size, rect.width(), live.text),
             }
+            if live.text.get(id).and_then(Option::as_ref).is_none()
+                && let Some(target) = knob_target(id)
+            {
+                let name = mxm_creative_sampler_dsp::routing::TARGET_NAMES[target];
+                mxm_modulation_params::ui::trigger_on_knob(
+                    ui,
+                    tokens,
+                    rect,
+                    size,
+                    &modulate_key(target),
+                    name,
+                    &params.routes.target(target),
+                    setter,
+                );
+            }
         }
         Leaf::Picture(id) => {
             crate::binding::sync_picture(ui, tokens, id, bound(id, params).param, setter);
@@ -1278,6 +1366,18 @@ pub(crate) fn paint(
             );
         }
         Leaf::Routes(target) => route_stack(ui, tokens, target, params, setter, live.text),
+        Leaf::ModChip(target) => {
+            let name = mxm_creative_sampler_dsp::routing::TARGET_NAMES[target];
+            mxm_modulation_params::ui::chip(
+                ui,
+                tokens,
+                &modulate_key(target),
+                panel_name(target),
+                name,
+                &params.routes.target(target),
+                setter,
+            );
+        }
         Leaf::Envelope => envelope_shape(
             ui,
             tokens,
@@ -2246,7 +2346,7 @@ fn route_stack(
 ) {
     let target_routes = params.routes.target(target);
     let entry = text.entry(ROUTE_TEXT_KEYS[target]).or_default();
-    mxm_modulation_params::ui::stack(
+    mxm_modulation_params::ui::active_stack(
         ui,
         tokens,
         mxm_creative_sampler_dsp::routing::TARGET_NAMES[target],
