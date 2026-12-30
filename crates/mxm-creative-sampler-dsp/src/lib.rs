@@ -787,6 +787,9 @@ struct OlaHead {
 struct LayerVoice {
     position: f32,
     travel: f32,
+    /// **The edge a read runs on to when the region's edge moved behind it**, in source frames, with
+    /// the region-end fade on ([`Voice::hold_moved_edge`]). `None` until an edge jumps past the read.
+    held: Option<f32>,
     /// **Whether the playhead — Repitch's position, Stretch's travel — has reached the loop.** Until
     /// it has, the layer plays as a one-shot: a note plays from Start, attack and all. See
     /// [`reaches_loop`].
@@ -849,6 +852,7 @@ impl Default for LayerVoice {
         Self {
             position: 0.0,
             travel: 0.0,
+            held: None,
             looping: false,
             crossing: Crossing::DONE,
             direction: 1.0,
@@ -1154,6 +1158,57 @@ impl Voice {
         finite_or(remaining / fade, 1.0).clamp(0.0, 1.0)
     }
 
+    /// **An edge moved behind a sounding read fades it out, never cuts it.** A host that moves a
+    /// region while a note plays (a slice point dragged under it) can put the end behind a forward
+    /// read, or the start ahead of a reverse one; the read was past it before this sample, which no
+    /// read reaching an edge on its own ever is. The voice then runs on, past the edge, for the
+    /// region-end fade's length and fades over it, the edge it runs to held until it ends. Only with
+    /// the region-end fade on, so an engine without it ends such a read as it always did.
+    fn hold_moved_edge(
+        &mut self,
+        index: usize,
+        sample: &Sample,
+        layer: &mut LayerParams,
+        fade: f32,
+        host_rate: f32,
+    ) {
+        let last = sample.len().saturating_sub(1) as f32;
+        let ratio = (self.pitch_ratio(layer) * sample.sample_rate() / host_rate).abs();
+        let state = &mut self.layers[index];
+        if state.ended || last <= 0.0 {
+            return;
+        }
+        let region = Region::new(sample.len(), layer);
+        let run = fade * ratio;
+        if state.direction > 0.0 {
+            let end = state.held.map_or(region.end, |held| held.max(region.end));
+            if state.position > end {
+                state.held = Some((state.position + run).min(last));
+            }
+        } else {
+            let start = state
+                .held
+                .map_or(region.start, |held| held.min(region.start));
+            if state.position < start {
+                state.held = Some((state.position - run).max(0.0));
+            }
+        }
+        let Some(held) = state.held else {
+            return;
+        };
+        let from = finite_or(layer.start, 0.0).clamp(0.0, 1.0);
+        let to = finite_or(layer.end, 1.0).clamp(0.0, 1.0);
+        let (low, high) = (from.min(to), from.max(to));
+        let edge = held / last;
+        if state.direction > 0.0 {
+            layer.start = low;
+            layer.end = high.max(edge);
+        } else {
+            layer.start = low.min(edge);
+            layer.end = high;
+        }
+    }
+
     /// The pitch this voice is sounding right now, in MIDI semitones, glide included.
     fn pitch_semitones(&self) -> f32 {
         self.note.key as f32 + finite_or(self.note.tuning, 0.0) + finite_or(self.glide, 0.0)
@@ -1181,6 +1236,7 @@ impl Voice {
         self.layers[index] = LayerVoice {
             position: start,
             travel: start,
+            held: None,
             looping,
             crossing: Crossing::DONE,
             direction,
@@ -1374,6 +1430,13 @@ impl Voice {
                 layer.stretch_travel = (layer.stretch_travel
                     + self.graph.sum(scan_targets[index], routing, 2.0))
                 .clamp(-2.0, 2.0);
+            }
+            if end_fade > 0.0
+                && layer.reader == Reader::Repitch
+                && layer.loop_mode == LoopMode::Off
+                && self.layers[index].reader == Reader::Repitch
+            {
+                self.hold_moved_edge(index, sample, &mut layer, end_fade, sample_rate);
             }
             let lp = &layer;
             if self.layers[index].reader != lp.reader {
@@ -7260,6 +7323,54 @@ mod tests {
             assert!(
                 faded <= steady * 1.05,
                 "a step survived the fade: {faded} vs {steady}"
+            );
+        }
+    }
+
+    /// **An edge moved behind a sounding read fades it out** with the region-end fade, in either
+    /// direction, away from a zero crossing; without the fade it still ends at once, as it always
+    /// did.
+    #[test]
+    fn an_edge_moved_behind_a_sounding_read_fades_it_out() {
+        let sample = tone(48_000);
+        let cut_under = |fade_s: f32, reverse: bool| {
+            let mut params = Params {
+                sustain: 1.0,
+                ..Params::default()
+            };
+            params.layers[0].start = 2_000.0 / 47_999.0;
+            params.layers[0].end = 40_000.0 / 47_999.0;
+            params.layers[0].reverse = reverse;
+            let mut engine = engine_without_routes();
+            engine.set_region_end_fade(fade_s);
+            engine.note_on(Note::midi(67, 1.0), [Some(&sample), None], &params);
+            let before = run(&mut engine, &sample, &params, 4_853);
+            let steady = largest_jump(&before[1_000..]);
+            let read = engine.playhead(0).expect("sounding");
+            // The edge it reads toward, moved a thousand frames behind the read.
+            if reverse {
+                params.layers[0].start = (read + 1_000.0) / 47_999.0;
+            } else {
+                params.layers[0].end = (read - 1_000.0) / 47_999.0;
+            }
+            let mut out = before[before.len() - 1..].to_vec();
+            out.extend(run(&mut engine, &sample, &params, 1_200));
+            (largest_jump(&out), steady, out)
+        };
+        for reverse in [false, true] {
+            let (cut, steady, _) = cut_under(0.0, reverse);
+            let (faded, _, out) = cut_under(0.002, reverse);
+            assert!(
+                cut > steady * 2.0,
+                "the moved edge did not step, so this measures nothing"
+            );
+            assert!(
+                faded <= steady * 1.05,
+                "a step survived: {faded} vs {steady}"
+            );
+            assert!(
+                out[200..].iter().all(|frame| frame.left.abs() < 1.0e-6),
+                "the read did not end after its fade"
             );
         }
     }

@@ -169,6 +169,9 @@ here. The plugin prepares decoded files and owns publication/reclamation.
   bit, at the same cost; `render` is `render_with_lfos` fed by the engine's own pair.
 - A one-shot is out of reach of note-offs, phrases and `release_all`, and ends by itself; one whose
   settings can no longer end it is released. Every end these make is faded.
+- **With the region-end fade on, an edge moved behind a sounding read fades it out**
+  (`Voice::hold_moved_edge`): the read runs on past it for the fade's length, never ending at once.
+  A host moving a region under a playing note (a slice point dragged) needs it.
 
 # Work Guidance
 
