@@ -22,7 +22,7 @@ mxm-tempo.workspace = true
 mxm-audio-file-decode.workspace = true
 base64 = "=0.22.1"
 serde = { version = "=1.0.229", features = ["derive"] }
-serde_json = "=1.0.145"
+serde_json = "=1.0.157"
 
 [features]
 # `payload::refusal`: refuses a chosen reservation, so a test can prove a refused buffer changes
